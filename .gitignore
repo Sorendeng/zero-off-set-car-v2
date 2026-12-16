@@ -1,0 +1,25 @@
+# ADS build products and local workspace state
+/Debug/
+/Release/
+/.ads/
+/.metadata/
+*.launch
+
+# Development scratch files and backups
+/tmp/
+*.bak
+*.log
+*.o
+*.obj
+*.exe
+*.elf
+*.hex
+*.map
+*.src
+*.d
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
