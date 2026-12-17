@@ -26,8 +26,9 @@
  * 以下为保守调试初值，非已验证参数；先确认两轮前进计数为正。
  */
 #define CAR_CONTROL_MS        10
-#define CAR_ENCODER1_SIGN     1
-#define CAR_ENCODER2_SIGN     1
+/* 2026-12-17 实车确认：前进时两路 SPEED 为负，因此两路计数符号取反 */
+#define CAR_ENCODER1_SIGN    -1
+#define CAR_ENCODER2_SIGN    -1
 #define CAR_TARGET_COUNTS     20
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
