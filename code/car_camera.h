@@ -14,4 +14,6 @@ void car_camera_poll(car_state_t *state);
 const uint8 *car_camera_frame(void);
 // 元素类型转成短字符串，给屏幕/调试用
 const char *car_camera_element_name(uint8 element);
+uint8 car_camera_row_count(void);
+uint8 car_camera_row_edge(uint8 index, int16 *left, int16 *right, int16 *row_y);
 #endif

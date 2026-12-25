@@ -38,7 +38,7 @@ void car_servo_update(const car_state_t *state)
     uint32 now = car_control_time();
     uint32 elapsed = (uint32)(now-last_tick);
     int32 step, next = pulse_us;
-    if(!state->camera_ok || !state->camera_frames || !state->good_frames ||
+    if(!state->running || !state->camera_ok || !state->camera_frames || !state->good_frames ||
        state->frame_age >= CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS)
     {
         target_us = CAR_SERVO_CENTER_US;

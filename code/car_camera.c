@@ -28,6 +28,10 @@
 #define TRACK_ROW_BOTTOM    (CAR_TRACK_ROW_BOTTOM)
 #define TRACK_ROW_TOP       (CAR_TRACK_ROW_TOP)
 #define TRACK_ROW_COUNT     (((TRACK_ROW_BOTTOM - TRACK_ROW_TOP) / TRACK_ROW_STEP) + 1)
+#define TRACK_ROI_LEFT      (CAR_TRACK_ROI_LEFT)
+#define TRACK_ROI_RIGHT     (CAR_TRACK_ROI_RIGHT_EX)   /* exclusive */
+#define TRACK_ROI_TOP       (CAR_TRACK_ROI_TOP)
+#define TRACK_ROI_BOTTOM    (CAR_TRACK_ROI_BOTTOM_EX)  /* exclusive */
 
 #if TRACK_ROW_COUNT < 4 || TRACK_ROW_STEP < 1
 #error Invalid track scan row configuration
@@ -49,6 +53,9 @@
 #endif
 #if TRACK_ROW_TOP < 0 || TRACK_ROW_BOTTOM >= MT9V03X_H || TRACK_ROW_BOTTOM <= TRACK_ROW_TOP
 #error Track scan row range out of image
+#endif
+#if TRACK_ROI_LEFT < 0 || TRACK_ROI_RIGHT > MT9V03X_W || TRACK_ROI_TOP < 0 || TRACK_ROI_BOTTOM > MT9V03X_H
+#error Track ROI out of image
 #endif
 
 #define TRACK_RUN_MAX       (6)    /* 单行最多记录的白色段数，超出按噪声忽略 */
@@ -123,15 +130,140 @@ const uint8 *car_camera_frame(void)
 }
 
 /* 在一行内找白色段：
- *   - 阈值取本行最小/最大灰度的中点（自适应光照）；
+ *   - 阈值用整帧大津法(Otsu)算出的全局阈值（见 camera_otsu），像素 > 阈值判白；
  *   - 白色段之间允许跨过不超过 CAR_TRACK_GAP_MERGE_PX 的暗缝（黑色胶带）；
  *   - 取离上一行中线 seed 最近的白色段做循迹；
  *   - 把选中段附近的白色段并入“并集”，并集用于识别变宽（十字/环岛）。
  */
+static uint8 otsu_threshold;   /* 最近一帧大津法阈值：pixel > threshold 判为白色赛道 */
+static uint8 preview_lo = 0, preview_hi = 255; /* 预览柔和分级用的ROI内2%/98%灰度端 */
+
+/* 大津法（Otsu）求整帧全局阈值：
+ * 1) 统计整帧 0~255 灰度直方图；
+ * 2) 依次把 t=0..255 当阈值，累计背景 wB 与灰度和 sumB，前景 = total-wB；
+ * 3) 类间方差 = wB*wF*(meanB-meanF)^2，保留最大方差对应的 t；
+ * 4) 全帧统一：pixel > t 为白色（赛道），否则为黑色（蓝色地面/阴影）。
+ * 原来的逐行 min/max 中点阈值会被一行里的光斑和阴影拉偏，这里改为整帧一个阈值。
+ */
+static uint8 camera_otsu(void)
+{
+    static uint16 hist[256];
+    uint32 total = (uint32)(TRACK_ROI_RIGHT - TRACK_ROI_LEFT) * (TRACK_ROI_BOTTOM - TRACK_ROI_TOP);
+    uint32 sum_all = 0, sum_b = 0, w_b = 0;
+    uint8 minv = 255, maxv = 0, first_t = 0, last_t = 0;
+    float best_var = -1.0f;
+    int x, y, t;
+
+    memset(hist, 0, sizeof(hist));
+    for (y = TRACK_ROI_TOP; y < TRACK_ROI_BOTTOM; ++y)
+    {
+        const uint8 *line = frame_snapshot[y];
+        for (x = TRACK_ROI_LEFT; x < TRACK_ROI_RIGHT; ++x)
+        {
+            uint8 v = line[x];
+            ++hist[v];
+            sum_all += v;
+            if (v < minv) minv = v;
+            if (v > maxv) maxv = v;
+        }
+    }
+    {
+        uint32 acc = 0, tgt_lo = total * 2U / 100U, tgt_hi = total * 98U / 100U;
+        int i;
+        preview_lo = 0; preview_hi = 255;
+        for (i = 0; i < 256; ++i) { acc += hist[i]; if (acc >= tgt_lo) { preview_lo = (uint8)i; break; } }
+        acc = 0;
+        for (i = 0; i < 256; ++i) { acc += hist[i]; if (acc >= tgt_hi) { preview_hi = (uint8)i; break; } }
+    }
+    if ((int)maxv - (int)minv < CAR_TRACK_MIN_CONTRAST)
+    {
+        otsu_threshold = 0;
+        return 0;
+    }
+
+    for (t = 0; t < 255; ++t)        /* t=255 时前景为空，不参与比较 */
+    {
+        w_b += hist[t];
+        if (w_b == 0) continue;
+        sum_b += (uint32)t * hist[t];
+        if (w_b >= total) break;      /* 全帧都在背景里，前景为空 */
+        {
+            float mean_b = (float)sum_b / (float)w_b;
+            float mean_f = (float)(sum_all - sum_b) / (float)(total - w_b);
+            float diff = mean_b - mean_f;
+            float var = (float)w_b * (float)(total - w_b) * diff * diff;
+            if (var > best_var)
+            {
+                best_var = var;
+                first_t = (uint8)t;
+                last_t = (uint8)t;
+            }
+            else if (var == best_var)
+            {
+                /* 直方图有空档/饱和时，多个相邻 t 的类间方差完全相等；
+                 * 原来用 '>' 保留第一个最大值，会取到空档最左端(如 T=5)。
+                 * 记录并列最大区间的右端，最后取区间中点作为阈值。 */
+                last_t = (uint8)t;
+            }
+        }
+    }
+    if (best_var <= 0.0f)
+    {
+        otsu_threshold = 0;
+        return 0;
+    }
+    otsu_threshold = (uint8)(((int)first_t + (int)last_t) / 2);
+    return 1;
+}
+/* 仅屏幕预览的柔和分级：ROI 内2%~98%灰度拉伸 + smoothstep 软S曲线，输出留10~245余量。
+ * 识别仍使用原始 frame_snapshot 灰度 + ROI Otsu 阈值，本函数在识别之后调用。 */
+static void camera_preview_soft(void)
+{
+    int x, y;
+    int lo = preview_lo, hi = preview_hi, span = hi - lo;
+    if (!CAR_PREVIEW_SOFT || span < 8) return;
+    for (y = 0; y < MT9V03X_H; ++y)
+    {
+        uint8 *line = frame_snapshot[y];
+        for (x = 0; x < MT9V03X_W; ++x)
+        {
+            int v = line[x];
+            if (v <= lo) v = 0;
+            else if (v >= hi) v = 255;
+            else v = (v - lo) * 255 / span;
+            v = (v * v * (3 * 255 - 2 * v)) / 65025;   /* smoothstep: 暗/亮端更柔和, 中段层次更清楚 */
+            line[x] = (uint8)(10 + v * 235 / 255);
+        }
+    }
+}
+/* 仅预览的轻度水平锐化：3点均值做 unsharp mask，让白赛道左右边界更清楚。
+ * 识别仍用原始 frame_snapshot；本函数在识别/柔和分级之后执行。 */
+static void camera_preview_sharpen(void)
+{
+    static uint8 rowbuf[MT9V03X_W];
+    int x, y;
+    if (!CAR_PREVIEW_SOFT) return;
+    for (y = 0; y < MT9V03X_H; ++y)
+    {
+        uint8 *line = frame_snapshot[y];
+        memcpy(rowbuf, line, MT9V03X_W);
+        for (x = 0; x < MT9V03X_W; ++x)
+        {
+            int c = rowbuf[x];
+            int l = (x > 0) ? rowbuf[x - 1] : c;
+            int r = (x + 1 < MT9V03X_W) ? rowbuf[x + 1] : c;
+            int avg = (l + 2 * c + r) / 4;
+            int v = c + (c - avg) / 2;
+            if (v < 0) v = 0;
+            else if (v > 255) v = 255;
+            line[x] = (uint8)v;
+        }
+    }
+}
 static void camera_scan_row(int row, int16 seed, camera_row_t *out)
 {
     const uint8 *line = frame_snapshot[row];
-    int x, low = 255, high = 0, threshold;
+    int x, threshold = (int)otsu_threshold;
     int start, end, gap, width, center, distance;
     int best_start = -1, best_end = -1, best_distance = MT9V03X_W + 1;
     int16 run_start[TRACK_RUN_MAX], run_end[TRACK_RUN_MAX];
@@ -145,23 +277,15 @@ static void camera_scan_row(int row, int16 seed, camera_row_t *out)
     out->union_left = 0;
     out->union_right = 0;
 
-    for (x = 0; x < MT9V03X_W; ++x)
+    x = TRACK_ROI_LEFT;
+    while (x < TRACK_ROI_RIGHT && run_count < TRACK_RUN_MAX)
     {
-        if (line[x] < low) low = line[x];
-        if (line[x] > high) high = line[x];
-    }
-    if (high - low < CAR_TRACK_MIN_CONTRAST) return;
-    threshold = (low + high) / 2;
-
-    x = 0;
-    while (x < MT9V03X_W && run_count < TRACK_RUN_MAX)
-    {
-        while (x < MT9V03X_W && line[x] <= threshold) ++x;
-        if (x >= MT9V03X_W) break;
+        while (x < TRACK_ROI_RIGHT && line[x] <= threshold) ++x;
+        if (x >= TRACK_ROI_RIGHT) break;
 
         start = x;
         end = x;
-        while (x < MT9V03X_W)
+        while (x < TRACK_ROI_RIGHT)
         {
             if (line[x] > threshold)
             {
@@ -171,12 +295,12 @@ static void camera_scan_row(int row, int16 seed, camera_row_t *out)
             else
             {
                 gap = 0;
-                while ((x + gap) < MT9V03X_W && gap <= CAR_TRACK_GAP_MERGE_PX &&
+                while ((x + gap) < TRACK_ROI_RIGHT && gap <= CAR_TRACK_GAP_MERGE_PX &&
                        line[x + gap] <= threshold)
                 {
                     ++gap;
                 }
-                if (gap <= CAR_TRACK_GAP_MERGE_PX && (x + gap) < MT9V03X_W &&
+                if (gap <= CAR_TRACK_GAP_MERGE_PX && (x + gap) < TRACK_ROI_RIGHT &&
                     line[x + gap] > threshold)
                 {
                     x += gap;   /* 跨过胶带造成的暗缝 */
@@ -239,36 +363,89 @@ static void camera_scan_row(int row, int16 seed, camera_row_t *out)
 }
 
 /* 从近到远逐行扫描；上一行中线作为下一行的搜索种子（与队友原版一致） */
+static void camera_row_accept(int i, int16 *seed)
+{
+    int16 center, jump;
+    if (!rows[i].valid) return;
+    center = (int16)((rows[i].left + rows[i].right) / 2);
+    jump = (int16)(center - *seed);
+    if (jump < 0) jump = (int16)-jump;
+    if (jump > CAR_TRACK_ROW_JUMP_MAX_PX)
+    {
+        rows[i].valid = 0;
+        rows[i].union_valid = 0;
+    }
+    else
+    {
+        *seed = center;
+    }
+}
+
+/* 以画面中央行为种子向上下扩展：先找中心行离画面中心最近的白段，
+ * 再向上下逐行跟踪；避免底部反光或边缘白斑带偏中线。 */
 static void camera_scan_rows(void)
 {
-    int i, row;
+    int i, mid, row;
     int16 seed = MT9V03X_W / 2;
+    int16 middle_seed;
 
-    for (i = 0, row = TRACK_ROW_BOTTOM; i < TRACK_ROW_COUNT; ++i, row -= TRACK_ROW_STEP)
+    memset(rows, 0, sizeof(rows));
+    if (!camera_otsu()) return;
+
+    mid = TRACK_ROW_COUNT / 2;
+    row = TRACK_ROW_BOTTOM - mid * TRACK_ROW_STEP;
+    camera_scan_row(row, seed, &rows[mid]);
+    camera_row_accept(mid, &seed);
+    middle_seed = seed;
+
+    for (i = mid + 1; i < TRACK_ROW_COUNT; ++i)
     {
+        row = TRACK_ROW_BOTTOM - i * TRACK_ROW_STEP;
         camera_scan_row(row, seed, &rows[i]);
-        if (rows[i].valid)
-        {
-            seed = (int16)((rows[i].left + rows[i].right) / 2);
-        }
+        camera_row_accept(i, &seed);
+    }
+
+    seed = middle_seed;
+    for (i = mid - 1; i >= 0; --i)
+    {
+        row = TRACK_ROW_BOTTOM - i * TRACK_ROW_STEP;
+        camera_scan_row(row, seed, &rows[i]);
+        camera_row_accept(i, &seed);
     }
 }
 
 /* 有效行中线求平均，再减图像中心得到转向误差（正=赛道偏右，需要向右转） */
+/* 有效行中线排序后，去掉两端各 1/4 的离群行再求平均；避免个别行跳变拉动 ERROR */
 static uint8 camera_line_error(int16 *error)
 {
-    int i, sum = 0, count = 0;
+    int centers[TRACK_ROW_COUNT];
+    int i, j, count = 0, sum = 0, drop;
 
     for (i = 0; i < TRACK_ROW_COUNT; ++i)
     {
         if (rows[i].valid)
         {
-            sum += (rows[i].left + rows[i].right) / 2;
-            ++count;
+            centers[count++] = (rows[i].left + rows[i].right) / 2;
         }
     }
     if (count < CAR_TRACK_MIN_ROWS) return 0;
-    *error = (int16)((sum / count) - (MT9V03X_W / 2));
+
+    for (i = 1; i < count; ++i)
+    {
+        int v = centers[i];
+        j = i - 1;
+        while (j >= 0 && centers[j] > v)
+        {
+            centers[j + 1] = centers[j];
+            --j;
+        }
+        centers[j + 1] = v;
+    }
+
+    drop = count / 4;
+    if (drop < 1) drop = 1;
+    for (i = drop; i < count - drop; ++i) sum += centers[i];
+    *error = (int16)((sum / (count - 2 * drop)) - (MT9V03X_W / 2));
     return 1;
 }
 
@@ -336,8 +513,8 @@ static void camera_check_clue(camera_clue_t *clue)
         left_expand = (uint8)(dl >= CAR_TRACK_EXPAND_PX);
         right_expand = (uint8)(dr >= CAR_TRACK_EXPAND_PX);
         /* 白区贴到图像左右边缘说明已经扩出视野，也按该侧展开处理 */
-        if (rows[i].union_left <= CAR_TRACK_EDGE_MARGIN) left_expand = 1;
-        if (rows[i].union_right >= (MT9V03X_W - 1 - CAR_TRACK_EDGE_MARGIN)) right_expand = 1;
+        if (rows[i].union_left <= TRACK_ROI_LEFT + CAR_TRACK_EDGE_MARGIN) left_expand = 1;
+        if (rows[i].union_right >= (TRACK_ROI_RIGHT - 1 - CAR_TRACK_EDGE_MARGIN)) right_expand = 1;
 
         /* 十字用更高的宽度门槛：双侧都外扩且宽度 >= CAR_CROSS_WIDE_PCT% 才算，
          * 防止弯道处赛道斜切画面造成的“透视变宽”被判成十字。 */
@@ -544,6 +721,7 @@ void car_camera_init(car_state_t *state)
     state->frame_age = 0;
     state->track_error = 0;
     state->track_element = CAR_ELEM_NONE;
+    state->otsu_threshold = 0;
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
     memset(rows, 0, sizeof(rows));
     memset(ref_left, 0, sizeof(ref_left));
@@ -583,6 +761,7 @@ void car_camera_poll(car_state_t *state)
         if (state->camera_frames < 0xFFFFFFFFU) ++state->camera_frames;
 
         camera_scan_rows();
+        state->otsu_threshold = otsu_threshold;
         valid = camera_line_error(&error);
         memset(&clue, 0, sizeof(clue));
 
@@ -622,9 +801,11 @@ void car_camera_poll(car_state_t *state)
         }
         else
         {
-            state->good_frames = 0;
-            /* 连续丢线后复位元素状态，防止卡在环岛/十字里永远不会退出 */
+            /* 单帧丢线不立即停车：连续丢线达到阈值才清有效标志；
+             * 期间保持最后有效转向，避免接缝/瞬时反光把行驶中的车停掉。 */
             if (lost_frames < 0xFF) ++lost_frames;
+            if (lost_frames >= CAR_TRACK_LOST_STOP_FRAMES) state->good_frames = 0;
+            /* 连续丢线后复位元素状态，防止卡在环岛/十字里永远不会退出 */
             if (lost_frames >= CAR_TRACK_LOST_RESET_FRAMES)
             {
                 elem_state = ELEM_IDLE;
@@ -637,6 +818,8 @@ void car_camera_poll(car_state_t *state)
 
         state->frame_age = 0;
         last_frame_tick = car_control_time();
+        camera_preview_soft();
+        camera_preview_sharpen();
     }
 
     if (!state->camera_ok || state->frame_age >= CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS)
@@ -644,4 +827,19 @@ void car_camera_poll(car_state_t *state)
         state->good_frames = 0;
     }
     state->track_element = camera_public_element();
+}
+
+
+/* 给屏幕画边界点用：返回本帧 ROI 内各行选中的左右边界（已做跳变过滤后的行） */
+uint8 car_camera_row_count(void)
+{
+    return (uint8)TRACK_ROW_COUNT;
+}
+uint8 car_camera_row_edge(uint8 index, int16 *left, int16 *right, int16 *row_y)
+{
+    if (index >= TRACK_ROW_COUNT || !rows[index].valid) return 0;
+    *left = rows[index].left;
+    *right = rows[index].right;
+    *row_y = (int16)(TRACK_ROW_BOTTOM - (int)index * TRACK_ROW_STEP);
+    return 1;
 }

@@ -18,6 +18,8 @@ typedef struct
     uint8 good_frames; // 连续识别成功次数
     uint8 frame_age;   // 距上一处理帧的10ms时基计数
     int16 track_error;// 中线像素偏差，右正左负
+    uint8 otsu_threshold; // 最近一帧Otsu阈值(0~255)，调试显示用
+    int16 min_speed1, min_speed2, max_speed1, max_speed2; // 上一次运行的极值(诊断)
     uint8 track_element; // 当前赛道元素：CAR_ELEM_*，仅用于显示/调试与控制分支
 } car_state_t;
 

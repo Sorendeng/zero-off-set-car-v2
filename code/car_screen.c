@@ -1,6 +1,6 @@
 #include "car_modules.h"
 
-/* IPS200可视化：屏幕自检 + 停车画面。行驶时停止刷屏，保留最后画面。
+/* IPS200可视化：屏幕自检 + 实时调试画面。
  * 白线为图像中心、红线为平均中线；预览使用完整帧快照，不是边界逐行叠加。
  * 屏幕初始化使用库默认SPI引脚，与board_config的说明对应。
  */
@@ -58,8 +58,8 @@ static void screen_text(uint16 x, uint16 y, const char *text, uint8 columns)
     ips200_show_string(x, y, line);
 }
 
-/* 停车调试界面，320×240：左侧188×120图像，右侧状态，底部数值。
- * 停车时才被主控调用；行驶时界面冻结，不作为实时运行状态指示器。
+/* 调试界面，320×240：左侧188×120图像，右侧状态，底部数值。
+ * 停车和行驶时都以约10Hz刷新；行驶时实时显示当前帧/误差/边界点。
  * 没有完整帧时给出提示；收到图像后刷新整块图像，自然覆盖等待文字。
  */
 void car_screen_status(const car_state_t *state)
@@ -107,8 +107,8 @@ void car_screen_status(const car_state_t *state)
             screen_text(0,52,text,40);
             snprintf(text,sizeof(text),"PWM1:%u PWM2:%u /10000",(unsigned)state->duty1,(unsigned)state->duty2);
             screen_text(0,76,text,40);
-            snprintf(text,sizeof(text),"ENC1:%ld",(long)car_encoder1_total); screen_text(0,100,text,40);
-            snprintf(text,sizeof(text),"ENC2:%ld",(long)car_encoder2_total); screen_text(0,124,text,40);
+            snprintf(text,sizeof(text),"MIN S1:%d S2:%d",(int)state->min_speed1,(int)state->min_speed2); screen_text(0,100,text,40);
+            snprintf(text,sizeof(text),"MAX S1:%d S2:%d",(int)state->max_speed1,(int)state->max_speed2); screen_text(0,124,text,40);
             screen_text(0,152,car_control_reason(state->stop_reason),40);
             screen_text(0,176,CAR_DRIVE_ENABLE ? "DRIVE ENABLED" : "DRIVE DISABLED",40);
         }
@@ -137,6 +137,25 @@ void car_screen_status(const car_state_t *state)
         // 显示应用层完整帧快照，DMA不会写入此快照。
         ips200_show_gray_image(0, 24, car_camera_frame(),
                               MT9V03X_W, MT9V03X_H, 188, 120, 0);
+        /* ROI box: recognition only inside central 3/4 area (164x103) */
+        ips200_draw_line(CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_TOP, CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_TOP, RGB565_GREEN);
+        ips200_draw_line(CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, RGB565_GREEN);
+        ips200_draw_line(CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_TOP, CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, RGB565_GREEN);
+        ips200_draw_line(CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_TOP, CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, RGB565_GREEN);
+        /* Yellow dots: left/right track edges actually selected by the scanner */
+        {
+            uint8 i, n = car_camera_row_count();
+            for (i = 0; i < n; ++i)
+            {
+                int16 e_l, e_r, e_y;
+                if (car_camera_row_edge(i, &e_l, &e_r, &e_y))
+                {
+                    uint16 py = (uint16)(24 + e_y);
+                    if (e_l >= CAR_TRACK_ROI_LEFT && e_l < CAR_TRACK_ROI_RIGHT_EX) ips200_draw_point((uint16)e_l, py, RGB565_YELLOW);
+                    if (e_r >= CAR_TRACK_ROI_LEFT && e_r < CAR_TRACK_ROI_RIGHT_EX) ips200_draw_point((uint16)e_r, py, RGB565_YELLOW);
+                }
+            }
+        }
         ips200_draw_line(94, 24, 94, 143, RGB565_WHITE);
         if (fresh && state->good_frames)
         {
@@ -158,7 +177,7 @@ void car_screen_status(const car_state_t *state)
     screen_text(196, 68, text, 15);
     screen_text(196, 96, "TRACK", 15);
     screen_text(196, 116, fresh && state->good_frames ? "OK" : "LOST", 15);
-    snprintf(text, sizeof(text), "ERROR:%d px", (int)state->track_error);
+    snprintf(text, sizeof(text), "ERROR:%d px T:%u", (int)state->track_error, (unsigned)state->otsu_threshold);
     screen_text(0, 152, text, 40);
     snprintf(text, sizeof(text), "E1:%ld E2:%ld", (long)car_encoder1_total,(long)car_encoder2_total);
     screen_text(0, 174, text, 40);

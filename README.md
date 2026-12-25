@@ -9,6 +9,21 @@
 > 详细接口与引脚说明见 [`code/README.md`](code/README.md)、[`code/USER_GUIDE.md`](code/USER_GUIDE.md)、
 > [`code/MODULE_STATUS.md`](code/MODULE_STATUS.md)；这些文档记录的是 v1 基础工程，v2 的改动以本 README 为准。
 
+---
+
+## 当前快照（2026-12-25 16:29:52）
+
+> 这一节描述 `main` 最新提交的状态；下面“v2”及更早文档是历史记录，部分宏/算法已不适用。
+
+- **构建（ADS 1.10.10 / TASKING，Debug）**：0 errors / 0 warnings；ROM **81,700 B**，RAM **72,753 B**，Intel HEX **196,912 B**。该快照已用 AURIX Flasher 烧录并回读校验（Verify Pass）。
+- **摄像头**：MT9V03X，188×120 灰度，逐飞默认曝光 512 / 增益 32 / 50fps。识别 ROI 为中央 **164×103 像素**（16,892 / 22,560 ≈ 74.9% 面积），只在 ROI 内统计 Otsu；类间方差并列最大时取区间中点，避免饱和/空档时阈值落到个位数。
+- **中线**：以画面中心行中离中心最近的白段作为种子，向上下逐行追踪；保留 40px 行间跳变剔除；有效行中心按 1/4 截尾平均后减去图像中心得到 `ERROR`。`CAR_ELEM_ENABLE=0`，十字/环岛状态机当前关闭，只跑普通循迹。
+- **屏幕预览（不参与识别）**：ROI 内 2%~98% 灰阶拉伸 + smoothstep 软曲线 + 轻度水平 unsharp mask；画绿色 ROI 框、黄色左右边界点（实际选中的扫描边界）、白色图像中心线和红色 ERROR 线。**启动后屏幕停止刷新、保留启动前最后一帧**，摄像头采集与识别仍继续运行。
+- **起步与速度环**：`CAR_DUTY_LIMIT=5000`（50%）；起步 2500 占空比，每 200ms 加 600，直到两轮速度均 ≥4 counts/10ms 后把 PI 积分预置到与当前输出衔接，再交回速度环；`CAR_STALL_MS=2000`。编码器反向保护需连续 30ms 才触发；`CAR_MOTOR1/2_FORWARD=0,0`，`CAR_ENCODER1/2_SIGN=-1,+1`。
+- **实车状态**：**调试中，未完成标定**。视觉阈值、舵机方向/中位、机械安装和带载起步仍需实车验证。
+
+---
+
 ## 硬件
 
 - 主控：Infineon AURIX **TC264D**（双核），AURIX Development Studio (ADS) 1.10.10
