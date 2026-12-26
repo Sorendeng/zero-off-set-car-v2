@@ -7,9 +7,11 @@
 // 本次烧录配置：进入摄像头循迹模式并允许按启动键发车。
 // 首次上电请架空车轮确认电机/舵机/编码器方向；若要纯屏幕自检，把 CAR_SCREEN_TEST 改回 1。
 #define CAR_SCREEN_TEST        0
-#define CAR_PREVIEW_SOFT        1   // 1=屏幕预览柔和分级(2%~98%拉伸+软S曲线)，仅显示不影响识别
+#define CAR_PREVIEW_NATURAL     1   // 1=自然灰阶预处理(3x3去噪+线性映射16~239), 识别与显示共用
+#define CAR_PREVIEW_BINARY      1   // 1=Otsu阈值后整帧二值化(白255/黑0,与扫描同一掩膜); 逻辑不变
+#define CAR_PREVIEW_OVERLAY     1   // 0=不显示调试叠加, 1=显示绿色ROI框/黄色边界点/白中心线/红ERROR线
 #define CAR_DRIVE_ENABLE       1   // 总使能：0 禁止电机转动；1 才允许按启动键运行
-#define CAR_MOTOR1_FORWARD     0   // 电机1前进时方向引脚的电平，需实车确认
+#define CAR_MOTOR1_FORWARD     1   // 电机1前进时方向引脚的电平，需实车确认
 #define CAR_MOTOR2_FORWARD     0   // 电机2前进电平；镜像安装可能与电机1相反
 #define CAR_SERVO_CENTER_US    1520 // 舵机回中脉宽，单位微秒；S-U400标称中位，机械回中仍需校准
 #define CAR_SERVO_LIMIT_US     200  // 相对中位最多偏移200微秒，限制转向幅度
@@ -34,14 +36,15 @@
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f
-#define CAR_DUTY_LIMIT        5000 // PWM量程10000，最多50%，不自动倒转制动
+#define CAR_DUTY_LIMIT        7000 // PWM量程10000，最多70%，不自动倒转制动
 #define CAR_FRAME_TIMEOUT_MS  150
 #define CAR_MAIN_TIMEOUT_MS   300
 #define CAR_STALL_MS          2000 // 堵转保护；调车阶段放宽
-#define CAR_ENCODER_REVERSE_MS 30   // 连续多少ms测到负速度才判反向；单拍抖动不立即停
+#define CAR_ENCODER_REVERSE_MS 150   // 连续多少ms测到负速度才判反向；单拍抖动不立即停
 #define CAR_START_BOOST_DUTY   2500 // 起步拉载初始占空比；逐阶加力直到两轮都转起来
 #define CAR_START_BOOST_MS     200 // 起步拉载每阶保持时间(ms)
 #define CAR_START_BOOST_STEP   600 // 每阶增加占空比；两轮都转起来前逐阶加力
+#define CAR_START_RELEASE_INTEGRAL_MAX 600 // 交回速度环时积分上限，避免把起步25%占空比变成巨大积分导致超速
 #define CAR_START_RELEASE_COUNTS 4 // 两轮速度均>=此值后交回速度环PID(带无扰积分交接)
 
 /* ---------------- 摄像头循迹与赛道元素参数（白色赛道 44cm 宽） ----------------
@@ -65,7 +68,7 @@
 #define CAR_TRACK_MIN_WHITE_PX        8   // 白色段最小宽度(px)，过小按噪声丢弃
 #define CAR_TRACK_MIN_ROWS            3   // 至少多少行有效才输出赛道中线
 #define CAR_TRACK_GAP_MERGE_PX        3   // 单行内允许跨过的暗缝宽度(px)，对应黑色胶带
-#define CAR_TRACK_UNION_GAP_PX        12  // 元素识别时把附近白段并入并集的最大间距(px)
+#define CAR_TRACK_UNION_GAP_PX        16  // 中线/元素：相邻白段并成同一白色赛道的最大间距(px)，给中央黑线留余量
 #define CAR_TRACK_EDGE_MARGIN         2   // 白区贴到图像左右边界的判定余量(px)
 #define CAR_TRACK_LEARN_FRAMES        10  // 上电先学习多少帧正常宽度，再开启元素识别
 #define CAR_TRACK_ROW_JUMP_MAX_PX     40  // 相邻扫描行中线跳变超过此值判为错误分支

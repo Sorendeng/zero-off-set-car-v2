@@ -75,7 +75,12 @@ void car_control_tick(void)
         else if(!valid) stop_drive(CAR_NO_TRACK);
         else if(car_encoder1_speed < -2 || car_encoder2_speed < -2)
         {
-            if(++reverse_ticks >= (uint8)(CAR_ENCODER_REVERSE_MS/CAR_CONTROL_MS)) stop_drive(CAR_ENCODER_REVERSE);
+            if(++reverse_ticks >= (uint8)(CAR_ENCODER_REVERSE_MS/CAR_CONTROL_MS))
+            {
+                if(car_encoder1_speed < -2 && car_encoder2_speed < -2) stop_drive(CAR_ENCODER_REVERSE);
+                else if(car_encoder1_speed < -2) stop_drive(CAR_ENCODER_REVERSE1);
+                else stop_drive(CAR_ENCODER_REVERSE2);
+            }
         }
         else reverse_ticks=0;
     }
@@ -92,16 +97,11 @@ void car_control_tick(void)
             if(car_encoder1_speed >= CAR_START_RELEASE_COUNTS &&
                car_encoder2_speed >= CAR_START_RELEASE_COUNTS)
             {
-                /* 无扰交接：令下一拍 PI 输出≈当前 launch_duty，避免交回PID瞬间掉占空比再堵转 */
-                float e1=(float)CAR_TARGET_COUNTS-(float)car_encoder1_speed;
-                float e2=(float)CAR_TARGET_COUNTS-(float)car_encoder2_speed;
-                float i1=(float)launch_duty-CAR_SPEED_KP*e1;
-                float i2=(float)launch_duty-CAR_SPEED_KP*e2;
-                if(i1>(float)CAR_DUTY_LIMIT) i1=(float)CAR_DUTY_LIMIT;
-                if(i2>(float)CAR_DUTY_LIMIT) i2=(float)CAR_DUTY_LIMIT;
-                if(i1<0.0f) i1=0.0f;
-                if(i2<0.0f) i2=0.0f;
-                pid1.integral=i1; pid2.integral=i2;
+                /* 交回速度环：不能把积分预置成起步占空比。实测那样会继续加速到
+                 * MAX 69/111 counts/10ms(目标20)，右轮更快并把左轮拖到反转。
+                 * 这里只把PID自身积分限制在保守值，输出由 KP*误差 + 积分 重新计算。 */
+                if(pid1.integral > (float)CAR_START_RELEASE_INTEGRAL_MAX) pid1.integral=(float)CAR_START_RELEASE_INTEGRAL_MAX;
+                if(pid2.integral > (float)CAR_START_RELEASE_INTEGRAL_MAX) pid2.integral=(float)CAR_START_RELEASE_INTEGRAL_MAX;
                 start_boost_active=0;
             }
             else if(--start_boost_ticks==0)
@@ -129,6 +129,7 @@ void car_control_tick(void)
 const char *car_control_reason(unsigned char why)
 {
     static const char *names[]={"STOPPED","RUNNING","DRIVE DISABLED","NO TRACK",
-      "NO NEW FRAME","MAIN TIMEOUT","ENCODER REVERSE","NO SPEED FEEDBACK"};
+      "NO NEW FRAME","MAIN TIMEOUT","ENCODER REVERSE","NO SPEED FEEDBACK",
+      "ENCODER REVERSE1","ENCODER REVERSE2"};
     return why<sizeof(names)/sizeof(names[0]) ? names[why] : "UNKNOWN";
 }

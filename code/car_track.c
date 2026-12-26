@@ -29,8 +29,8 @@ void car_track_poll(void)
     }
     car_control_publish(&state,events & CAR_KEY_START,events & CAR_KEY_STOP);
     car_servo_update(&state);
-    // 启动请求发出后本轮不刷屏，等待ISR确认状态，避免启动时长时间阻塞。
-    if(!state.running && !(events & CAR_KEY_START) && (uint32)(now-last_display)>=10)
+    // 行驶中也实时刷新(约100ms一次)，启动当轮先不刷，避免启动时阻塞。
+    if(!(events & CAR_KEY_START) && (uint32)(now-last_display)>=10)
     {
         last_display=now;
         car_screen_status(&state);

@@ -62,10 +62,10 @@
 
 typedef struct
 {
-    int16 left;        /* Ñ¡ÖĞµÄ°×É«¶Î×ó±ß½ç */
-    int16 right;       /* Ñ¡ÖĞµÄ°×É«¶ÎÓÒ±ß½ç */
-    int16 union_left;  /* Ñ¡ÖĞ¶Î¸½½üºÏ²¢ºóµÄ°×É«²¢¼¯×ó±ß½ç */
-    int16 union_right; /* Ñ¡ÖĞ¶Î¸½½üºÏ²¢ºóµÄ°×É«²¢¼¯ÓÒ±ß½ç */
+    int16 left;        /* ÈüµÀÕûÌå×ó±ß½ç(²¢¼¯£¬º¬ÖĞÑëºÚ·ì) */
+    int16 right;       /* ÈüµÀÕûÌåÓÒ±ß½ç(²¢¼¯£¬º¬ÖĞÑëºÚ·ì) */
+    int16 union_left;  /* Ñ¡ÖĞ¶Î¸½½üºÏ²¢ºóµÄ°×É«²¢¼¯×ó±ß½ç(ÓëleftÏàÍ¬) */
+    int16 union_right; /* Ñ¡ÖĞ¶Î¸½½üºÏ²¢ºóµÄ°×É«²¢¼¯ÓÒ±ß½ç(ÓërightÏàÍ¬) */
     uint8 valid;       /* ÊÇ·ñÕÒµ½ÓĞĞ§°×É«¶Î£¨¿ÉÓÃÓÚÇóÖĞÏß£© */
     uint8 union_valid; /* ²¢¼¯ÊÇ·ñÓĞĞ§£¨ÓÃÓÚÔªËØÊ¶±ğ£© */
 } camera_row_t;
@@ -136,7 +136,8 @@ const uint8 *car_camera_frame(void)
  *   - °ÑÑ¡ÖĞ¶Î¸½½üµÄ°×É«¶Î²¢Èë¡°²¢¼¯¡±£¬²¢¼¯ÓÃÓÚÊ¶±ğ±ä¿í£¨Ê®×Ö/»·µº£©¡£
  */
 static uint8 otsu_threshold;   /* ×î½üÒ»Ö¡´ó½ò·¨ãĞÖµ£ºpixel > threshold ÅĞÎª°×É«ÈüµÀ */
-static uint8 preview_lo = 0, preview_hi = 255; /* Ô¤ÀÀÈáºÍ·Ö¼¶ÓÃµÄROIÄÚ2%/98%»Ò¶È¶Ë */
+static uint8 preview_lo = 0, preview_hi = 255; /* ×ÔÈ»»Ò½×Ó³ÉäÓÃµÄROIÄÚ2%/98%»Ò¶È¶Ë */
+static uint16 frame_hist[256]; /* Ô¤ÀÀ»Ò½×¶ËÓëOtsuÖ±·½Í¼¹²ÓÃ£»Á½ÕßË³ĞòÖ´ĞĞ£¬Ã¿´ÎÏÈ memset ÖØÌî */
 
 /* ´ó½ò·¨£¨Otsu£©ÇóÕûÖ¡È«¾ÖãĞÖµ£º
  * 1) Í³¼ÆÕûÖ¡ 0~255 »Ò¶ÈÖ±·½Í¼£»
@@ -145,35 +146,44 @@ static uint8 preview_lo = 0, preview_hi = 255; /* Ô¤ÀÀÈáºÍ·Ö¼¶ÓÃµÄROIÄÚ2%/98%»Ò¶
  * 4) È«Ö¡Í³Ò»£ºpixel > t Îª°×É«£¨ÈüµÀ£©£¬·ñÔòÎªºÚÉ«£¨À¶É«µØÃæ/ÒõÓ°£©¡£
  * Ô­À´µÄÖğĞĞ min/max ÖĞµããĞÖµ»á±»Ò»ĞĞÀïµÄ¹â°ßºÍÒõÓ°À­Æ«£¬ÕâÀï¸ÄÎªÕûÖ¡Ò»¸öãĞÖµ¡£
  */
+/* ´ÓÔ­Ê¼ROI»Ò¶ÈÖ±·½Í¼Çó2%/98%»Ò¶È¶Ë£»ÔÚ×ÔÈ»Ô¤ÀÀÓ³ÉäÖ®Ç°µ÷ÓÃ¡£ */
+static void camera_preview_levels(void)
+{
+    uint32 total = (uint32)(TRACK_ROI_RIGHT - TRACK_ROI_LEFT) * (TRACK_ROI_BOTTOM - TRACK_ROI_TOP);
+    uint32 acc = 0, tgt_lo = total * 2U / 100U, tgt_hi = total * 98U / 100U;
+    int x, y, i;
+
+    memset(frame_hist, 0, sizeof(frame_hist));
+    for (y = TRACK_ROI_TOP; y < TRACK_ROI_BOTTOM; ++y)
+    {
+        const uint8 *line = frame_snapshot[y];
+        for (x = TRACK_ROI_LEFT; x < TRACK_ROI_RIGHT; ++x) ++frame_hist[line[x]];
+    }
+    preview_lo = 0; preview_hi = 255;
+    for (i = 0; i < 256; ++i) { acc += frame_hist[i]; if (acc >= tgt_lo) { preview_lo = (uint8)i; break; } }
+    acc = 0;
+    for (i = 0; i < 256; ++i) { acc += frame_hist[i]; if (acc >= tgt_hi) { preview_hi = (uint8)i; break; } }
+}
 static uint8 camera_otsu(void)
 {
-    static uint16 hist[256];
     uint32 total = (uint32)(TRACK_ROI_RIGHT - TRACK_ROI_LEFT) * (TRACK_ROI_BOTTOM - TRACK_ROI_TOP);
     uint32 sum_all = 0, sum_b = 0, w_b = 0;
     uint8 minv = 255, maxv = 0, first_t = 0, last_t = 0;
     float best_var = -1.0f;
     int x, y, t;
 
-    memset(hist, 0, sizeof(hist));
+    memset(frame_hist, 0, sizeof(frame_hist));
     for (y = TRACK_ROI_TOP; y < TRACK_ROI_BOTTOM; ++y)
     {
         const uint8 *line = frame_snapshot[y];
         for (x = TRACK_ROI_LEFT; x < TRACK_ROI_RIGHT; ++x)
         {
             uint8 v = line[x];
-            ++hist[v];
+            ++frame_hist[v];
             sum_all += v;
             if (v < minv) minv = v;
             if (v > maxv) maxv = v;
         }
-    }
-    {
-        uint32 acc = 0, tgt_lo = total * 2U / 100U, tgt_hi = total * 98U / 100U;
-        int i;
-        preview_lo = 0; preview_hi = 255;
-        for (i = 0; i < 256; ++i) { acc += hist[i]; if (acc >= tgt_lo) { preview_lo = (uint8)i; break; } }
-        acc = 0;
-        for (i = 0; i < 256; ++i) { acc += hist[i]; if (acc >= tgt_hi) { preview_hi = (uint8)i; break; } }
     }
     if ((int)maxv - (int)minv < CAR_TRACK_MIN_CONTRAST)
     {
@@ -183,9 +193,9 @@ static uint8 camera_otsu(void)
 
     for (t = 0; t < 255; ++t)        /* t=255 Ê±Ç°¾°Îª¿Õ£¬²»²ÎÓë±È½Ï */
     {
-        w_b += hist[t];
+        w_b += frame_hist[t];
         if (w_b == 0) continue;
-        sum_b += (uint32)t * hist[t];
+        sum_b += (uint32)t * frame_hist[t];
         if (w_b >= total) break;      /* È«Ö¡¶¼ÔÚ±³¾°Àï£¬Ç°¾°Îª¿Õ */
         {
             float mean_b = (float)sum_b / (float)w_b;
@@ -215,49 +225,49 @@ static uint8 camera_otsu(void)
     otsu_threshold = (uint8)(((int)first_t + (int)last_t) / 2);
     return 1;
 }
-/* ½öÆÁÄ»Ô¤ÀÀµÄÈáºÍ·Ö¼¶£ºROI ÄÚ2%~98%»Ò¶ÈÀ­Éì + smoothstep ÈíSÇúÏß£¬Êä³öÁô10~245ÓàÁ¿¡£
- * Ê¶±ğÈÔÊ¹ÓÃÔ­Ê¼ frame_snapshot »Ò¶È + ROI Otsu ãĞÖµ£¬±¾º¯ÊıÔÚÊ¶±ğÖ®ºóµ÷ÓÃ¡£ */
-static void camera_preview_soft(void)
+/* ×ÔÈ»»Ò½×±ä»»£º3x3 ¸ßË¹È¥Ôë + ÏßĞÔ»Ò½×Ó³Éä£¬Á¬ĞøºÚ°×»Ò²ã´Î¡£
+ * ÔÚÊ¶±ğÖ®Ç°µ÷ÓÃ£¬Otsu¡¢ÖğĞĞÉ¨ÃèºÍÆÁÄ»ÏÔÊ¾¹²ÓÃÕâÕÅ´¦ÀíºóµÄ frame_snapshot£»
+ * ²»ÔÙÏñ¾É°æÄÇÑù¡°SÇúÏß+Èñ»¯¡±Ö»¸ÄÏÔÊ¾¡£ */
+static void camera_preview_natural(void)
 {
+    static uint8 prev_row[MT9V03X_W];
+    static uint8 out_row[MT9V03X_W];
     int x, y;
     int lo = preview_lo, hi = preview_hi, span = hi - lo;
-    if (!CAR_PREVIEW_SOFT || span < 8) return;
+    if (!CAR_PREVIEW_NATURAL || span < 8) return;
+
+    memcpy(prev_row, frame_snapshot[0], MT9V03X_W);
     for (y = 0; y < MT9V03X_H; ++y)
     {
-        uint8 *line = frame_snapshot[y];
+        uint8 *cur = frame_snapshot[y];
+        const uint8 *nxt = (y + 1 < MT9V03X_H) ? frame_snapshot[y + 1] : cur;
         for (x = 0; x < MT9V03X_W; ++x)
         {
-            int v = line[x];
+            int xl = (x > 0) ? x - 1 : x;
+            int xr = (x + 1 < MT9V03X_W) ? x + 1 : x;
+            int sum = prev_row[xl] + 2 * prev_row[x] + prev_row[xr]
+                    + 2 * (cur[xl] + 2 * cur[x] + cur[xr])
+                    + nxt[xl] + 2 * nxt[x] + nxt[xr];
+            int v = sum >> 4;                 /* 3x3 ¸ßË¹ [1 2 1; 2 4 2; 1 2 1]/16 */
             if (v <= lo) v = 0;
             else if (v >= hi) v = 255;
             else v = (v - lo) * 255 / span;
-            v = (v * v * (3 * 255 - 2 * v)) / 65025;   /* smoothstep: °µ/ÁÁ¶Ë¸üÈáºÍ, ÖĞ¶Î²ã´Î¸üÇå³ş */
-            line[x] = (uint8)(10 + v * 235 / 255);
+            v = 16 + v * 223 / 255;           /* 16~239£¬²»´¥¶¥²»´¥µ×£¬±£Áô»Ò½× */
+            out_row[x] = (uint8)v;
         }
+        memcpy(prev_row, cur, MT9V03X_W);
+        memcpy(cur, out_row, MT9V03X_W);
     }
 }
-/* ½öÔ¤ÀÀµÄÇá¶ÈË®Æ½Èñ»¯£º3µã¾ùÖµ×ö unsharp mask£¬ÈÃ°×ÈüµÀ×óÓÒ±ß½ç¸üÇå³ş¡£
- * Ê¶±ğÈÔÓÃÔ­Ê¼ frame_snapshot£»±¾º¯ÊıÔÚÊ¶±ğ/ÈáºÍ·Ö¼¶Ö®ºóÖ´ĞĞ¡£ */
-static void camera_preview_sharpen(void)
+/* Otsu ãĞÖµÖ®ºó°ÑÕûÖ¡±ä³É´¿°×/´¿ºÚ¶şÖµÍ¼£ºÆÁÄ»Ëù¼û¼´ÎªÖğĞĞÉ¨ÃèÓÃµÄ 0/255 ÑÚÄ¤¡£ */
+static void camera_binarize_preview(void)
 {
-    static uint8 rowbuf[MT9V03X_W];
     int x, y;
-    if (!CAR_PREVIEW_SOFT) return;
     for (y = 0; y < MT9V03X_H; ++y)
     {
         uint8 *line = frame_snapshot[y];
-        memcpy(rowbuf, line, MT9V03X_W);
         for (x = 0; x < MT9V03X_W; ++x)
-        {
-            int c = rowbuf[x];
-            int l = (x > 0) ? rowbuf[x - 1] : c;
-            int r = (x + 1 < MT9V03X_W) ? rowbuf[x + 1] : c;
-            int avg = (l + 2 * c + r) / 4;
-            int v = c + (c - avg) / 2;
-            if (v < 0) v = 0;
-            else if (v > 255) v = 255;
-            line[x] = (uint8)v;
-        }
+            line[x] = (uint8)(line[x] > otsu_threshold ? 255 : 0);
     }
 }
 static void camera_scan_row(int row, int16 seed, camera_row_t *out)
@@ -339,7 +349,9 @@ static void camera_scan_row(int row, int16 seed, camera_row_t *out)
     out->right = (int16)best_end;
     out->valid = 1;
 
-    /* Ñ¡ÖĞ¶Î¸½½üµÄ°×É«¶Î²¢Èë²¢¼¯£¬Ô¶´¦¹ÂÁ¢°×µã²»²ÎÓëÔªËØÊ¶±ğ */
+    /* °ÑÑ¡ÖĞ°×¶Î¸½½ü(¼ä¾à<=CAR_TRACK_UNION_GAP_PX)µÄ°×¶Î²¢Èë²¢¼¯£º
+     * Í¬Ò»Ìõ°×É«ÈüµÀ¿ÉÄÜ±»ÖĞÑëºÚÏß/½º´ø·Ö³É×óÓÒÁ½°ë£¬ÕûÌå±ß½çÓ¦ÊÇ²¢¼¯µÄÍâ±ß½ç¡£
+     * ÀëÈüµÀÔ¶µÄ¹ÂÁ¢°×°ß²»²¢Èë£»²¢¼¯Ò²¼ÌĞø¹©ÔªËØÊ¶±ğÊ¹ÓÃ¡£ */
     union_start = best_start;
     union_end = best_end;
     changed = 1;
@@ -360,6 +372,10 @@ static void camera_scan_row(int row, int16 seed, camera_row_t *out)
     out->union_left = (int16)union_start;
     out->union_right = (int16)union_end;
     out->union_valid = 1;
+    /* ÖĞÏßÓÃÕûÌõ°×É«ÈüµÀµÄÍâ±ß½çÖĞµã£º°ÑÖĞÑëºÚÏß×óÓÒÁ½°ë²¢ÈëÍ¬Ò»²¢¼¯£¬
+     * ²»ÔÙÖ»È¡ÀëÖÖ×Ó×î½üµÄÒ»¶Î°×É«(ÄÇÖ»»áÊÇ×ó°ë»òÓÒ°ë£¬ERROR »áÆ«Ò»²à)¡£ */
+    out->left = out->union_left;
+    out->right = out->union_right;
 }
 
 /* ´Ó½üµ½Ô¶ÖğĞĞÉ¨Ãè£»ÉÏÒ»ĞĞÖĞÏß×÷ÎªÏÂÒ»ĞĞµÄËÑË÷ÖÖ×Ó£¨Óë¶ÓÓÑÔ­°æÒ»ÖÂ£© */
@@ -391,6 +407,7 @@ static void camera_scan_rows(void)
 
     memset(rows, 0, sizeof(rows));
     if (!camera_otsu()) return;
+    if (CAR_PREVIEW_BINARY) camera_binarize_preview();   /* ÆÁÄ»ÓëÉ¨Ãè¹²ÓÃÍ¬Ò»¶şÖµÑÚÄ¤ */
 
     mid = TRACK_ROW_COUNT / 2;
     row = TRACK_ROW_BOTTOM - mid * TRACK_ROW_STEP;
@@ -760,6 +777,8 @@ void car_camera_poll(car_state_t *state)
         mt9v03x_finish_flag = 0;   /* ¿ìÕÕ¶ÀÁ¢£¬ÔÊĞíÏÂÒ»´Î VSYNC Æô¶¯ DMA */
         if (state->camera_frames < 0xFFFFFFFFU) ++state->camera_frames;
 
+        camera_preview_levels();
+        camera_preview_natural();
         camera_scan_rows();
         state->otsu_threshold = otsu_threshold;
         valid = camera_line_error(&error);
@@ -818,8 +837,6 @@ void car_camera_poll(car_state_t *state)
 
         state->frame_age = 0;
         last_frame_tick = car_control_time();
-        camera_preview_soft();
-        camera_preview_sharpen();
     }
 
     if (!state->camera_ok || state->frame_age >= CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS)

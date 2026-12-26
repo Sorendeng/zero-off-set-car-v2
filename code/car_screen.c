@@ -137,6 +137,7 @@ void car_screen_status(const car_state_t *state)
         // 显示应用层完整帧快照，DMA不会写入此快照。
         ips200_show_gray_image(0, 24, car_camera_frame(),
                               MT9V03X_W, MT9V03X_H, 188, 120, 0);
+#if CAR_PREVIEW_OVERLAY
         /* ROI box: recognition only inside central 3/4 area (164x103) */
         ips200_draw_line(CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_TOP, CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_TOP, RGB565_GREEN);
         ips200_draw_line(CAR_TRACK_ROI_LEFT, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, CAR_TRACK_ROI_RIGHT_EX - 1, 24 + CAR_TRACK_ROI_BOTTOM_EX - 1, RGB565_GREEN);
@@ -164,6 +165,7 @@ void car_screen_status(const car_state_t *state)
             if (x > 187) x = 187;
             ips200_draw_line((uint16)x, 24, (uint16)x, 143, RGB565_RED);
         }
+#endif
     }
     else
     {
