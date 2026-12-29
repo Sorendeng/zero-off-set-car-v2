@@ -36,7 +36,7 @@ void car_control_publish(const car_state_t *state, unsigned char start, unsigned
     heartbeat=ticks;
     if (state->good_frames || !run) sharp = state->good_frames && state->sharp_turn;
     turning = !state->good_frames || state->track_error > 8 || state->track_error < -8;
-    roundabout = state->track_element >= CAR_ELEM_RING_ENTER &&
+    roundabout = state->track_element >= CAR_ELEM_RING_TURN &&
                  state->track_element <= CAR_ELEM_RING_EXIT;
     published_frames=state->camera_frames;
     valid=state->camera_ok && state->good_frames>=3;

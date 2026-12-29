@@ -189,7 +189,7 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
             /* Only infer an edge if the learned width would clip at the image border. */
             if (!state->running ||
                 (state->track_element != CAR_ELEM_NONE &&
-                 state->track_element < CAR_ELEM_RING_FIRST) ||
+                 state->track_element < CAR_ELEM_RING_SEEN) ||
                 !w || (!l && r == LAST_X) || r-l > w+8) continue;
             if (!l) l = r-w;
             else r = l+w;
@@ -227,47 +227,77 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
     return 1;
 }
 
-/* ===================== 左侧环岛：5 状态 =====================
+/* ===================== 左侧环岛：6 状态 =====================
  *
- * 状态 0 = 不在环岛：普通循迹（CAR_ELEM_NONE / CAR_ELEM_CROSS）。
- * 状态 1 = L-FIRST：直道左侧第一个开口已确认。按图5的方向，先到这里的是
- *          出环口的对接口，不能拐进去；用右边界+直道宽度守直，等它收窄。
- * 状态 2 = L-ENTER：第一个开口收窄后的第二个左开口确认，开始入环，速度60。
- * 状态 3 = L-INSIDE：在环内沿摄像头中线循迹，等右侧出口。
- * 状态 4 = L-EXIT：右侧开口确认，沿中线并入原来的直道；直道稳定后结束。
- *         结束后本轮运行锁定，避免再次把同一开口识别为入口；停车再启动才复位。
+ * 0 = 空闲：普通循迹 / 十字。
+ * CAR_ELEM_RING_SEEN   (图1) 左上角出现封闭黑洞（扁圆环）——即将进入环岛的第一信号；
+ *                            只确认、暂不转向。
+ * CAR_ELEM_RING_FORK   (图2) 黑洞消失后，左侧出现由黑色楔形隔开的独立白岔路；
+ *                            确认左侧分支是入环路线，仍沿中线。
+ * CAR_ELEM_RING_TURN   (图3) 左侧分支的宽度明显变大（最终信号），
+ *                            强制给左转偏置并保持一段帧数。
+ * CAR_ELEM_RING_INSIDE      进入环内，恢复原有中线循迹，等右侧出口。
+ * CAR_ELEM_RING_EXIT        右侧出口确认，继续沿中线并回原直道；直道稳定后锁定结束。
  *
- * 只有摄像头。不使用陀螺仪、电磁或编码器里程判断元素。
- * 所有像素阈值/帧数都是图像几何尺寸相关的设计初值，必须按实车调参。
+ * 环岛一共五个状态阶段（+空闲），只使用摄像头图像和帧计数，不用陀螺仪/编码器里程。
+ * 阈值是按实拍屏幕的 188x120 二值图量出的设计初值，必须按实车继续微调。
  */
-#define RING_BAND_ROWS           16
-#define RING_CONFIRM_HITS        3      /* 5 帧里至少 3 帧命中 */
-#define RING_REFERENCE_FRAMES    3      /* 必须先看到稳定直道 */
-#define RING_FIRST_CLEAR_FRAMES  3      /* 第一开口收窄到正常宽度的连续帧数 */
-#define RING_ENTER_FRAMES        12     /* 入环状态持续帧数，之后转 INSIDE */
-#define RING_INSIDE_MIN_FRAMES   30     /* 入环后至少这么多帧才认出口，防过早误判 */
-#define RING_INSIDE_MAX_FRAMES   600    /* 环内超时，转 EXIT 找回直道 */
-#define RING_EXIT_RECOVER_FRAMES 3      /* 出环后宽度恢复正常连续帧数 */
-#define RING_EXIT_MAX_FRAMES     120    /* EXIT 超时，强制结束 */
-#define RING_OPEN_HISTORY_MASK   31U
+#define RING_BAND_ROWS            16
+#define RING_REFERENCE_FRAMES     3     /* 进入环岛前先学到稳定直道宽度 */
 
-static uint8 ring_state;                /* 0=空闲；2..5 对应 L-FIRST..L-EXIT，共5种取值 */
+/* 图1：左上封闭黑洞 */
+#define RING_HOLE_CONFIRM_HITS    2     /* 5 帧里至少 2 帧看到闭环 */
+#define RING_HOLE_MIN_AREA        30
+#define RING_HOLE_MAX_AREA        1500
+#define RING_HOLE_MIN_WIDTH       12
+#define RING_HOLE_MIN_HEIGHT      3
+#define RING_HOLE_MIN_RATIO10     13    /* 宽*10 >= 高*13，容许一定形变 */
+#define RING_HOLE_MAX_CX          120
+#define RING_HOLE_MAX_CY          60
+#define RING_HOLE_SCAN_TOP        14
+#define RING_HOLE_SCAN_BOTTOM     56
+#define RING_FLOOD_STACK          384   /* 小栈：只用于候选暗区的 scanline flood */
+
+/* 图2：左侧独立岔路 */
+#define RING_FORK_SCAN_TOP         20    /* 只看真正的分岔区，避开底部杂散白块 */
+#define RING_FORK_SCAN_BOTTOM      60
+#define RING_FORK_MIN_WIDTH       5
+#define RING_FORK_MIN_ROWS        2
+#define RING_FORK_CONFIRM_HITS    2     /* 5 帧里至少 2 帧 */
+#define RING_SEEN_TIMEOUT_FRAMES  120   /* 只见到闭环却等不到分岔，退回空闲 */
+
+/* 图3：左侧分支显著变宽，才给最终左转 */
+#define RING_FORK_TURN_WIDTH      20
+#define RING_FORK_FALLBACK_FRAMES 10    /* 形态不完美时，确认分岔后最多等10帧 */
+#define RING_TURN_FRAMES          20    /* 左转偏置保持帧数（50fps约0.4s） */
+#define RING_TURN_BIAS            38    /* track_error=-38px（右正左负，舵机近满左） */
+
+#define RING_INSIDE_MIN_FRAMES    30    /* 入环后至少30帧才认出口 */
+#define RING_INSIDE_MAX_FRAMES    600
+#define RING_CONFIRM_HITS         3     /* 出口确认：5帧里3帧 */
+#define RING_EXIT_RECOVER_FRAMES  3
+#define RING_EXIT_MAX_FRAMES      120
+#define RING_HISTORY_MASK         31U
+
+static uint8 ring_state;                /* 0=空闲或 CAR_ELEM_RING_SEEN..EXIT */
 static uint8 ring_was_running;
 static uint8 ring_done;                 /* 本轮已完成环岛，屏蔽再次入环 */
 static uint8 ring_history;
-static uint8 ring_first_cleared;
 static uint8 ring_normal_count;
 static uint8 ring_last_state;
 static uint8 ring_left_now;
 static uint32 ring_state_frame;
 static uint32 ring_enter_frame;
 
-/* 直道基准：同一采样带内的平均宽度和左右位置。 */
+/* 直道基准：同一采样带内的平均宽度和左右位置，用于环内出口判断。 */
 static int ring_lane_width;
 static int ring_base_l;
 static int ring_base_r;
 static int ring_strip;
 static uint8 ring_reference_frames;
+
+/* flood 小栈：只存 (y<<8)|x；栈满/面积过大就放弃这一帧（不误报） */
+static uint16 ring_flood_stack[RING_FLOOD_STACK];
 
 const char *car_island_last(void)
 {
@@ -291,7 +321,7 @@ static uint8 ring_ones(uint8 x)
 
 static void ring_push(uint8 hit)
 {
-    ring_history = (uint8)(((ring_history << 1) | (hit ? 1U : 0U)) & RING_OPEN_HISTORY_MASK);
+    ring_history = (uint8)(((ring_history << 1) | (hit ? 1U : 0U)) & RING_HISTORY_MASK);
 }
 
 static void ring_reset_reference(void)
@@ -304,8 +334,8 @@ static void ring_reset_reference(void)
     ring_left_now = 0;
 }
 
-/* 取 16 行的平均左右边界。平均值包含出画的行（left=0 或 right=LAST_X），
- * 以识别左/右白区已经扩出画面的入口；n 仅记录两边都在画面的完整行数。 */
+/* 取16行的平均左右边界。平均包含出画行(left=0或right=LAST_X)，以识别白区
+ * 扩出画面；n 只统计左右边都完整的行。 */
 static uint8 ring_measure(int start, int *l, int *r, int *width, int *n)
 {
     int y, sl = 0, sr = 0, rows = 0, white = 0;
@@ -345,32 +375,6 @@ static int ring_gap(void)
     return gap;
 }
 
-/* 右边界要在入口附近近似一条直线。普通左弯的右边一般也会弯，借此排除。 */
-static int ring_right_straight(void)
-{
-    int y, first = -1, last = 0, good = 0, rise, span;
-
-    if (ring_lane_width < 30) return 0;
-    for (y = ring_strip - 24; y <= ring_strip + 10; ++y)
-    {
-        if (y < 0 || y > LAST_Y) continue;
-        if (right_edge[y] < LAST_X && right_edge[y] > MT9V03X_W / 2)
-        {
-            if (first < 0) first = y;
-            last = y;
-        }
-    }
-    span = last - first;
-    if (span < 24) return 0;
-    rise = right_edge[last] - right_edge[first];
-    if (rise < -6 || rise > span * 2) return 0;
-    for (y = first; y <= last; ++y)
-        if (right_edge[y] < LAST_X &&
-            magnitude((right_edge[y] - right_edge[first]) * span - rise * (y - first)) <= 5 * span)
-            ++good;
-    return good * 5 >= 4 * (span + 1);
-}
-
 /* 右出口开口：下边连续、上边突然向右展开的右边界拐点。 */
 static int ring_right_fork_row(void)
 {
@@ -392,31 +396,157 @@ static int ring_right_fork_row(void)
     return 0;
 }
 
-/* 第一个开口是出环口：不能用普通中线（会被左侧白区拉进去）。
- * 只用仍连续的右边界 + 直道学到的逐行宽度，恢复“直走主道”的中线。 */
-static uint8 ring_right_anchor_error(int16 *error)
+/* -------------------- 图1：左上闭环黑洞检测 --------------------
+ * 只对“被白色夹住的内部暗段”做 scanline flood，避免把普通外部黑区算进来。
+ * 为省 RAM 不另开 visited 数组：访问过的黑像素临时置128，结束后整图还原。
+ */
+static uint8 ring_hole_seen(void)
 {
-    int y, n = 0, near_y = 0, far_y = 0;
-    float sx = 0, sy = 0, sxy = 0, syy = 0, slope, offset;
+    int y, x;
+    uint8 found = 0;
+    uint8 marked = 0;
+    uint8 abort = 0;
 
-    for (y = LAST_Y; y >= top_row; --y)
+    for (y = RING_HOLE_SCAN_TOP; y <= RING_HOLE_SCAN_BOTTOM && !found && !abort; ++y)
     {
-        int r = right_edge[y], w = road_width[y], l;
-        float x;
-        if (r == LAST_X || w < 16 || !frame_snapshot[y][MT9V03X_W / 2]) continue;
-        l = r - w;
-        if (l < 0) continue;
-        if (!n) near_y = y;
-        far_y = y;
-        x = (l + r - LAST_X) * 0.5f;
-        sx += x; sy += y; sxy += x * y; syy += y * y;
-        ++n;
+        x = 3;
+        while (x < LAST_X - 2 && !found && !abort)
+        {
+            int xs, xe, wl = 0, wr = 0, k;
+
+            while (x < LAST_X - 2 && frame_snapshot[y][x] != 0) ++x;
+            if (x >= LAST_X - 2) break;
+            xs = x;
+            while (x < MT9V03X_W && frame_snapshot[y][x] == 0) ++x;
+            xe = x - 1;
+
+            if (xs <= 2 || xe >= LAST_X - 2 || xe - xs + 1 < 4) continue;
+            for (k = xs - 1; k >= 0 && frame_snapshot[y][k] == 255; --k) ++wl;
+            for (k = xe + 1; k < MT9V03X_W && frame_snapshot[y][k] == 255; ++k) ++wr;
+            if (wl < 3 || wr < 3) continue;
+
+            {
+                int top = 0, cnt = 0, minx = xs, maxx = xe, miny = y, maxy = y;
+                int touch = 0, over = 0;
+
+                ring_flood_stack[top++] = (uint16)((y << 8) | xs);
+                marked = 1;
+                while (top > 0 && !over)
+                {
+                    uint16 cell = ring_flood_stack[--top];
+                    int cy = cell >> 8;
+                    int cx = cell & 0xFF;
+                    int xl, xr, i;
+
+                    if (frame_snapshot[cy][cx] != 0) continue;
+                    xl = cx; xr = cx;
+                    while (xl > 0 && frame_snapshot[cy][xl - 1] == 0) --xl;
+                    while (xr < LAST_X && frame_snapshot[cy][xr + 1] == 0) ++xr;
+                    for (i = xl; i <= xr; ++i) frame_snapshot[cy][i] = 128;
+                    cnt += xr - xl + 1;
+                    if (xl < minx) minx = xl;
+                    if (xr > maxx) maxx = xr;
+                    if (cy < miny) miny = cy;
+                    if (cy > maxy) maxy = cy;
+                    if (xl == 0 || xr == LAST_X || cy == 0 || cy == LAST_Y) touch = 1;
+                    if (cnt > RING_HOLE_MAX_AREA) over = 1;
+
+                    if (!over)
+                    {
+                        for (i = 0; i < 2; ++i)
+                        {
+                            int yy = cy + (i ? 1 : -1);
+                            int xx = xl;
+                            if (yy < 0 || yy >= MT9V03X_H) continue;
+                            while (xx <= xr)
+                            {
+                                if (frame_snapshot[yy][xx] == 0)
+                                {
+                                    if (top >= RING_FLOOD_STACK) { over = 1; break; }
+                                    ring_flood_stack[top++] = (uint16)((yy << 8) | xx);
+                                    while (xx <= xr && frame_snapshot[yy][xx] == 0) ++xx;
+                                }
+                                else ++xx;
+                            }
+                            if (over) break;
+                        }
+                    }
+                }
+
+                if (over) abort = 1;
+                else if (!touch)
+                {
+                    int bw = maxx - minx + 1;
+                    int bh = maxy - miny + 1;
+                    int cx = (minx + maxx) / 2;
+                    int cy = (miny + maxy) / 2;
+                    if (cnt >= RING_HOLE_MIN_AREA && bw >= RING_HOLE_MIN_WIDTH &&
+                        bh >= RING_HOLE_MIN_HEIGHT &&
+                        bw * 10 >= bh * RING_HOLE_MIN_RATIO10 &&
+                        cx < RING_HOLE_MAX_CX && cy < RING_HOLE_MAX_CY)
+                        found = 1;
+                }
+            }
+        }
     }
-    if (n < 3) return 0;   /* 太少的点不合成中线 */
-    slope = (n * sxy - sx * sy) / (n * syy - sy * sy);
-    offset = sx / n + slope * ((near_y + 2 * far_y) / 3.0f - sy / n);
-    *error = (int16)(offset + (offset < 0 ? -0.5f : 0.5f));
-    return 1;
+
+    if (marked)
+    {
+        for (y = 0; y < MT9V03X_H; ++y)
+            for (x = 0; x < MT9V03X_W; ++x)
+                if (frame_snapshot[y][x] == 128) frame_snapshot[y][x] = 0;
+    }
+    return found;
+}
+
+/* -------------------- 图2/图3：左侧独立白岔路 --------------------
+ * 只看中心所在主白段的左侧：必须有被暗缝隔开的横向白段（长度>=5、暗缝>=3）。
+ * 返回这样的行数和最大的左侧白段宽度。图2约18px；图3白肩34~42px。
+ * 用 ring_row_white 做1px竖向补洞：拍摄/显示产生的单行横纹会把主白区切断，
+ * 修补后它的宽度是0；不修补会被误当作“左侧大白肩”，导致图2就提前转向。
+ */
+static uint8 ring_row_white(int y, int x)
+{
+    if (frame_snapshot[y][x] == 255) return 1;
+    if (y > 0 && y < LAST_Y && frame_snapshot[y - 1][x] == 255 &&
+        frame_snapshot[y + 1][x] == 255) return 1;
+    return 0;
+}
+
+static void ring_fork_metrics(int *row_count, int *max_width)
+{
+    int y, rows = 0, maxw = 0;
+
+    for (y = RING_FORK_SCAN_TOP; y <= RING_FORK_SCAN_BOTTOM; ++y)
+    {
+        int main_l = MT9V03X_W / 2, main_r = main_l, x, best = 0;
+
+        if (!ring_row_white(y, main_l)) continue;
+        while (main_l > 0 && ring_row_white(y, main_l - 1)) --main_l;
+        while (main_r < LAST_X && ring_row_white(y, main_r + 1)) ++main_r;
+        if (main_r - main_l + 1 < 10) continue;
+
+        x = 0;
+        while (x < main_l)
+        {
+            if (ring_row_white(y, x))
+            {
+                int s = x, w;
+                while (x < main_l && ring_row_white(y, x)) ++x;
+                w = x - s;
+                if (s > 1 && w >= RING_FORK_MIN_WIDTH && main_l - x >= 3 && w > best)
+                    best = w;
+            }
+            else ++x;
+        }
+        if (best >= RING_FORK_MIN_WIDTH)
+        {
+            ++rows;
+            if (best > maxw) maxw = best;
+        }
+    }
+    *row_count = rows;
+    *max_width = maxw;
 }
 
 /* 仅在普通直道、识别有效且居中时学习/缓慢更新参考。 */
@@ -456,8 +586,7 @@ static void ring_update_reference(car_state_t *state, uint8 valid, int16 error)
 static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
                         uint8 *valid, int16 *error)
 {
-    int l = 0, r = 0, width = 0, n = 0, gap, entry_gap;
-    int wide = 0, normal = 0;
+    int l = 0, r = 0, width = 0, n = 0, gap;
     uint8 have;
 
     if (!state->running)
@@ -466,7 +595,6 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_was_running = 0;
         ring_done = 0;
         ring_history = 0;
-        ring_first_cleared = 0;
         ring_normal_count = 0;
         ring_state_frame = 0;
         ring_enter_frame = 0;
@@ -481,89 +609,60 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_done = 0;
         ring_last_state = 0;
         ring_history = 0;
-        ring_first_cleared = 0;
         ring_normal_count = 0;
         ring_state_frame = 0;
         ring_enter_frame = 0;
         ring_reset_reference();
     }
 
-    /* 普通十字不参与环岛判据；一旦进入环岛，后续帧才调用 camera_cross。 */
-    if (cross && ring_state == 0)
+    /* 进入最终左转前，普通十字拥有最高优先级：发现十字立刻取消环岛候选。 */
+    if (cross && ring_state < CAR_ELEM_RING_TURN)
     {
+        ring_state = 0;
         ring_history = 0;
-        ring_first_cleared = 0;
         ring_normal_count = 0;
+        ring_left_now = 0;
         return;
     }
 
     if (ring_state == 0)
     {
+        uint8 hole = 0;
         if (ring_done) return;
         ring_update_reference(state, *valid, *error);
         if (!ring_lane_width || ring_reference_frames < RING_REFERENCE_FRAMES) return;
 
-        have = ring_measure(ring_strip, &l, &r, &width, &n);
-        if (!have)
+        if (*valid) hole = ring_hole_seen();
+        ring_left_now = hole;
+        ring_push(hole);
+        if (ring_ones(ring_history) >= RING_HOLE_CONFIRM_HITS)
         {
-            ring_history = 0;
-            ring_left_now = 0;
-            return;
-        }
-        gap = ring_gap();
-        entry_gap = (5 * gap + 7) / 8;
-        wide = width > ring_lane_width + entry_gap &&
-               ring_base_l - l >= entry_gap &&
-               magnitude(r - ring_base_r) <= 12 && r < LAST_X - 2;
-        ring_left_now = (uint8)wide;
-
-        ring_push((uint8)(wide && ring_right_straight() && *valid));
-        if (ring_ones(ring_history) >= RING_CONFIRM_HITS)
-        {
-            ring_state = CAR_ELEM_RING_FIRST;
+            ring_state = CAR_ELEM_RING_SEEN;
             ring_state_frame = frame;
             ring_history = 0;
             ring_normal_count = 0;
-            ring_first_cleared = 0;
             ring_last_state = ring_state;
             state->sharp_turn = 0;
         }
         return;
     }
 
-    if (ring_state == CAR_ELEM_RING_FIRST)
+    if (ring_state == CAR_ELEM_RING_SEEN)
     {
-        have = ring_measure(ring_strip, &l, &r, &width, &n);
-        if (have)
-        {
-            gap = ring_gap();
-            entry_gap = (5 * gap + 7) / 8;
-            normal = n >= 10 && magnitude(width - ring_lane_width) <= gap &&
-                     magnitude(l + r - LAST_X) <= 28;
-            wide = width > ring_lane_width + entry_gap &&
-                   ring_base_l - l >= entry_gap &&
-                   magnitude(r - ring_base_r) <= 12 && r < LAST_X - 2;
-        }
-        ring_left_now = (uint8)wide;
+        uint8 hole = 0;
+        if (*valid) hole = ring_hole_seen();
 
-        if (!ring_first_cleared)
+        if (!hole && *valid)
         {
-            ring_normal_count = (uint8)(normal ? ring_normal_count + 1 : 0);
-            if (ring_normal_count >= RING_FIRST_CLEAR_FRAMES)
+            int rows, maxw, fork;
+            ring_fork_metrics(&rows, &maxw);
+            fork = rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH;
+            ring_left_now = (uint8)fork;
+            ring_push((uint8)fork);
+            if (ring_ones(ring_history) >= RING_FORK_CONFIRM_HITS)
             {
-                ring_first_cleared = 1;
-                ring_history = 0;
-                ring_normal_count = 0;
-            }
-        }
-        else
-        {
-            ring_push((uint8)(wide && ring_right_straight() && *valid));
-            if (ring_ones(ring_history) >= RING_CONFIRM_HITS)
-            {
-                ring_state = CAR_ELEM_RING_ENTER;
+                ring_state = CAR_ELEM_RING_FORK;
                 ring_state_frame = frame;
-                ring_enter_frame = frame;
                 ring_history = 0;
                 ring_normal_count = 0;
                 ring_last_state = ring_state;
@@ -571,39 +670,75 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
                 return;
             }
         }
-
-        /* 先经过的第一个左侧开口不进去，用右边界锚定直道。 */
+        else
         {
-            int16 anchor;
-            if (ring_right_anchor_error(&anchor))
-            {
-                *error = anchor;
-                *valid = 1;
-            }
-            else if (*valid)
-            {
-                *error = 0;
-            }
+            ring_left_now = 0;
+            ring_push(0);
+        }
+
+        if ((uint32)(frame - ring_state_frame) >= RING_SEEN_TIMEOUT_FRAMES)
+        {
+            ring_state = 0;
+            ring_history = 0;
+            ring_normal_count = 0;
+            ring_left_now = 0;
         }
         return;
     }
 
-    if (ring_state == CAR_ELEM_RING_ENTER)
+    if (ring_state == CAR_ELEM_RING_FORK)
     {
-        if ((uint32)(frame - ring_state_frame) >= RING_ENTER_FRAMES)
+        int rows, maxw;
+        ring_fork_metrics(&rows, &maxw);
+        ring_left_now = (uint8)(rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH);
+
+        if (maxw >= RING_FORK_TURN_WIDTH ||
+            (uint32)(frame - ring_state_frame) >= RING_FORK_FALLBACK_FRAMES)
         {
-            ring_state = CAR_ELEM_RING_INSIDE;
+            ring_state = CAR_ELEM_RING_TURN;
             ring_state_frame = frame;
             ring_history = 0;
             ring_normal_count = 0;
             ring_last_state = ring_state;
+            state->sharp_turn = 1;
+            /* 图3已经出现，立刻开始左转；不能只靠原中线等它自己拐。 */
+            *error = -(int16)RING_TURN_BIAS;
+            *valid = 1;
         }
+        return;
+    }
+
+    if (ring_state == CAR_ELEM_RING_TURN)
+    {
+        if ((uint32)(frame - ring_state_frame) >= RING_TURN_FRAMES)
+        {
+            ring_state = CAR_ELEM_RING_INSIDE;
+            ring_state_frame = frame;
+            ring_enter_frame = frame;
+            ring_history = 0;
+            ring_normal_count = 0;
+            ring_last_state = ring_state;
+            return;
+        }
+        /* 强制左偏；帧超时/丢线也要让舵机执行这次入环打角。 */
+        *error = -(int16)RING_TURN_BIAS;
+        *valid = 1;
+        state->sharp_turn = 1;
+        ring_left_now = 0;
         return;
     }
 
     if (ring_state == CAR_ELEM_RING_INSIDE)
     {
         uint8 open_right = 0;
+
+        if ((uint32)(frame - ring_enter_frame) < RING_INSIDE_MIN_FRAMES)
+        {
+            ring_history = 0;
+            ring_left_now = 0;
+            return;
+        }
+
         have = ring_measure(ring_strip, &l, &r, &width, &n);
         if (have && ring_lane_width)
         {
@@ -616,8 +751,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
         ring_push(open_right);
         ring_left_now = 0;
-        if ((uint32)(frame - ring_enter_frame) >= RING_INSIDE_MIN_FRAMES &&
-            ring_ones(ring_history) >= RING_CONFIRM_HITS)
+        if (ring_ones(ring_history) >= RING_CONFIRM_HITS)
         {
             ring_state = CAR_ELEM_RING_EXIT;
             ring_state_frame = frame;
@@ -640,14 +774,14 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
     if (ring_state == CAR_ELEM_RING_EXIT)
     {
         have = ring_measure(ring_strip, &l, &r, &width, &n);
-        normal = 0;
         if (have && n >= 10)
         {
             gap = ring_gap();
-            normal = magnitude(width - ring_lane_width) <= gap &&
-                     magnitude(l + r - LAST_X) <= 28;
+            ring_normal_count = (uint8)((magnitude(width - ring_lane_width) <= gap &&
+                                         magnitude(l + r - LAST_X) <= 28)
+                                        ? ring_normal_count + 1 : 0);
         }
-        ring_normal_count = (uint8)(normal ? ring_normal_count + 1 : 0);
+        else ring_normal_count = 0;
 
         if (ring_normal_count >= RING_EXIT_RECOVER_FRAMES ||
             (uint32)(frame - ring_state_frame) >= RING_EXIT_MAX_FRAMES)
@@ -656,8 +790,8 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
             ring_done = 1;
             ring_history = 0;
             ring_normal_count = 0;
-            ring_first_cleared = 0;
             ring_state_frame = frame;
+            ring_left_now = 0;
             state->sharp_turn = 0;
         }
         return;
@@ -666,7 +800,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
 const char *car_camera_element_name(uint8 element)
 {
-    static const char *names[] = {"NONE", "CROSS", "L-FIRST", "L-ENTER", "L-INSIDE", "L-EXIT"};
+    static const char *names[] = {"NONE", "CROSS", "R-SEEN", "R-FORK", "R-TURN", "R-INSIDE", "R-EXIT"};
     return element <= CAR_ELEM_RING_EXIT ? names[element] : "NONE";
 }
 
@@ -681,7 +815,7 @@ void car_camera_init(car_state_t *state)
     state->track_element = CAR_ELEM_NONE;
     memset(road_width, 0, sizeof(road_width));
     ring_state = 0; ring_was_running = 0; ring_done = 0; ring_history = 0;
-    ring_first_cleared = 0; ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
+    ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
     ring_state_frame = 0; ring_enter_frame = 0; ring_reset_reference();
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
     top_row = MT9V03X_H;
@@ -712,17 +846,17 @@ void car_camera_poll(car_state_t *state)
         camera_search();
         {
             uint8 cross = 0;
-            if (ring_state)
-                state->track_element = ring_state;
-            else
+            if (ring_state < CAR_ELEM_RING_TURN)
             {
                 cross = camera_cross();
-                state->track_element = cross ? CAR_ELEM_CROSS : CAR_ELEM_NONE;
+                if (cross) state->track_element = CAR_ELEM_CROSS;
+                else state->track_element = ring_state ? ring_state : CAR_ELEM_NONE;
             }
+            else state->track_element = ring_state;
             valid = camera_line_error(&error, state);
             ring_update(state, state->camera_frames, cross, &valid, &error);
-            state->track_element = ring_state ? ring_state :
-                                   (cross ? CAR_ELEM_CROSS : CAR_ELEM_NONE);
+            if (cross) state->track_element = CAR_ELEM_CROSS;
+            else state->track_element = ring_state ? ring_state : CAR_ELEM_NONE;
             state->track_error = error;
         }
         if (!valid) state->good_frames = 0;
