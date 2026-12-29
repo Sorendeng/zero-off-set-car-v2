@@ -6,7 +6,7 @@
 static uint16 pulse_us = CAR_SERVO_CENTER_US;
 static int32 target_us = CAR_SERVO_CENTER_US;
 static int16 previous_error;
-static uint32 previous_frame, last_tick;
+static uint32 previous_frame, last_tick, last_good_tick;
 static uint8 tracking;
 static uint32 pulse_to_duty(uint16 pulse)
 {
@@ -38,7 +38,15 @@ void car_servo_update(const car_state_t *state)
     uint32 now = car_control_time();
     uint32 elapsed = (uint32)(now-last_tick);
     int32 step, next = pulse_us;
-    if(!state->running || !state->camera_ok || !state->camera_frames || !state->good_frames ||
+    /* Freeze the last issued pulse for up to 200 ms after a valid frame. */
+    if(state->running && tracking && state->camera_ok && state->camera_frames &&
+       !state->good_frames && state->frame_age < CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS &&
+       (uint32)(now-last_good_tick) < 200U / CAR_CONTROL_MS)
+    {
+        last_tick = now;
+        return;
+    }
+    if(!state->camera_ok || !state->camera_frames || !state->good_frames ||
        state->frame_age >= CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS)
     {
         target_us = CAR_SERVO_CENTER_US;
@@ -47,17 +55,19 @@ void car_servo_update(const car_state_t *state)
     else if(state->camera_frames != previous_frame)
     {
         int32 derivative = tracking ? (int32)state->track_error - previous_error : 0;
-        int32 correction = ((int32)state->track_error * CAR_SERVO_KP + derivative * CAR_SERVO_KD) * CAR_SERVO_SIGN;
+        int32 correction = ((int32)state->track_error * (CAR_SERVO_KP + (state->sharp_turn ? 1 : 0)) + derivative * CAR_SERVO_KD) * CAR_SERVO_SIGN;
         if(correction > CAR_SERVO_LIMIT_US) correction = CAR_SERVO_LIMIT_US;
         if(correction < -CAR_SERVO_LIMIT_US) correction = -CAR_SERVO_LIMIT_US;
         target_us = CAR_SERVO_CENTER_US + correction;
         previous_error = state->track_error;
         previous_frame = state->camera_frames;
+        last_good_tick = now;
         tracking = 1;
     }
     if(!elapsed) return; // 同一个10ms时基内不重复加快转向
     if(elapsed > 5) elapsed = 5; // 主循环长时间阻塞后，不一次跳过整个限速过程
     step = (int32)elapsed * CAR_SERVO_STEP_US;
+    if(tracking && state->sharp_turn) step += step / 4;
     if(target_us > next) next += (target_us-next > step) ? step : target_us-next;
     else if(target_us < next) next -= (next-target_us > step) ? step : next-target_us;
     car_servo_set_pulse_us(next);

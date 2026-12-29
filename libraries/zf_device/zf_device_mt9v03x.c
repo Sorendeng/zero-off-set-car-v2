@@ -516,3 +516,8 @@ uint8 mt9v03x_init (void)
     return return_state;
 }
 
+
+m9v03x_type_enum mt9v03x_config_bus(void)
+{
+    return mt9v03x_type;
+}

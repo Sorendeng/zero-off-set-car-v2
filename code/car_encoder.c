@@ -23,8 +23,8 @@ void car_encoder_poll(void)
     car_encoder1_speed = (int32)delta1 * CAR_ENCODER1_SIGN;
     car_encoder2_speed = (int32)delta2 * CAR_ENCODER2_SIGN;
     // 两次采样间变化须小于32768；用int64中间值防止累计有符号溢出。
-    int64 total1 = (int64)car_encoder1_total + delta1;
-    int64 total2 = (int64)car_encoder2_total + delta2;
+    int64 total1 = (int64)car_encoder1_total + car_encoder1_speed;
+    int64 total2 = (int64)car_encoder2_total + car_encoder2_speed;
     car_encoder1_total = (int32)(total1 > 2147483647LL ? 2147483647LL :
                                       total1 < -2147483648LL ? -2147483648LL : total1);
     car_encoder2_total = (int32)(total2 > 2147483647LL ? 2147483647LL :

@@ -19,6 +19,7 @@ void car_track_poll(void)
 {
     uint8 events=car_keys_take_events();
     uint32 now=car_control_time();
+    uint32 previous_frame = state.camera_frames;
     car_camera_poll(&state);
     car_imu_poll(&state);
     car_control_status(&state);
@@ -29,10 +30,15 @@ void car_track_poll(void)
     }
     car_control_publish(&state,events & CAR_KEY_START,events & CAR_KEY_STOP);
     car_servo_update(&state);
-    // 行驶中也实时刷新(约100ms一次)，启动当轮先不刷，避免启动时阻塞。
-    if(!(events & CAR_KEY_START) && (uint32)(now-last_display)>=10)
+    // 启动请求发出后本轮不刷屏，等待ISR确认状态，避免启动时长时间阻塞。
+    if(!(events & CAR_KEY_START) && (uint32)(now-last_display) >= (state.running ? 20U : 10U))
     {
         last_display=now;
         car_screen_status(&state);
+        if (!state.running && !state.page && state.camera_frames && state.frame_age < CAR_FRAME_TIMEOUT_MS / CAR_CONTROL_MS)
+            car_screen_camera_stats();
     }
+    else if (!state.running && !state.page && !(events & CAR_KEY_START) &&
+             previous_frame != state.camera_frames)
+        car_screen_camera_stats();
 }
