@@ -244,6 +244,8 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
  */
 #define RING_BAND_ROWS            16
 #define RING_REFERENCE_FRAMES     3     /* 进入环岛前先学到稳定直道宽度 */
+#define RING_START_DELAY_MS     30000U  /* 按 START 后30秒才开启环岛识别 */
+#define RING_START_DELAY_TICKS  (RING_START_DELAY_MS / CAR_CONTROL_MS)
 
 /* 图1：左上封闭黑洞 */
 #define RING_HOLE_CONFIRM_HITS    2     /* 5 帧里至少 2 帧看到闭环 */
@@ -291,6 +293,7 @@ static uint8 ring_last_state;
 static uint8 ring_left_now;
 static uint32 ring_state_frame;
 static uint32 ring_enter_frame;
+static uint32 ring_start_tick;          /* 本次按下 START 的 10ms 时基 */
 
 /* 直道基准：同一采样带内的平均宽度和左右位置，用于环内出口判断。 */
 static int ring_lane_width;
@@ -609,6 +612,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
     if (!ring_was_running)
     {
         ring_was_running = 1;
+        ring_start_tick = car_control_time(); /* 本轮的30秒从此刻重新计时 */
         ring_state = 0;
         ring_done = 0;
         ring_exit_skipped = 0;
@@ -635,6 +639,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         uint8 hole = 0;
         if (ring_done) return;
         ring_update_reference(state, *valid, *error);
+        if ((uint32)(car_control_time() - ring_start_tick) < RING_START_DELAY_TICKS) return;
         if (!ring_lane_width || ring_reference_frames < RING_REFERENCE_FRAMES) return;
 
         if (*valid) hole = ring_hole_seen();
@@ -855,7 +860,7 @@ void car_camera_init(car_state_t *state)
     state->track_error = 0;
     state->track_element = CAR_ELEM_NONE;
     memset(road_width, 0, sizeof(road_width));
-    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_exit_skipped = 0; ring_history = 0;
+    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_exit_skipped = 0; ring_history = 0; ring_start_tick = 0;
     ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
     ring_state_frame = 0; ring_enter_frame = 0; ring_reset_reference();
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
