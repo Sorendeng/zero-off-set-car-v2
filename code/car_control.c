@@ -15,7 +15,7 @@ static volatile uint8 turning, sharp, roundabout;
 static uint32 run_start_tick;
 static int speed_target(void)
 {
-    /* 启动后0~10s强制目标70；到10s后恢复原来的环岛/急弯/转向/直道速度优先级。 */
+    /* 启动后0~10s强制目标60；到10s后恢复原来的环岛/急弯/转向/直道速度优先级。 */
     if (run && (uint32)(ticks - run_start_tick) < CAR_START_FORCE_SPEED_MS / CAR_CONTROL_MS)
         return CAR_START_FORCE_SPEED_COUNTS;
     if (roundabout) return CAR_ROUNDABOUT_COUNTS;

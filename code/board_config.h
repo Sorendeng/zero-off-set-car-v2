@@ -32,8 +32,8 @@
 #define CAR_TURN_COUNTS       85
 #define CAR_SHARP_COUNTS      75
 #define CAR_ROUNDABOUT_COUNTS 65 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
-#define CAR_START_FORCE_SPEED_COUNTS 70 // 启动后强制速度目标（编码器计数/10ms）
-#define CAR_START_FORCE_SPEED_MS 10000U // 启动后0~10s速度强制70，之后恢复原速度选择
+#define CAR_START_FORCE_SPEED_COUNTS 60 // 启动后强制速度目标（编码器计数/10ms）
+#define CAR_START_FORCE_SPEED_MS 10000U // 启动后0~10s速度强制60，之后恢复原速度选择
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f
