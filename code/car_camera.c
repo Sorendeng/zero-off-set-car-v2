@@ -589,6 +589,40 @@ static void ring_update_reference(car_state_t *state, uint8 valid, int16 error)
     if (ring_reference_frames < 250) ++ring_reference_frames;
 }
 
+/* 出环补线：R-EXIT 期间右侧开口会把普通双边中线拉偏。
+ * 以左侧环内边界为锚，用出发前学到的逐行直道宽度 road_width[y] 合成虚拟右边界：
+ *     right_virtual[y] = left_edge[y] + road_width[y]
+ *     center[x] = left_edge[y] + road_width[y]/2
+ * 只改变用于舵机的中线误差，不修改二值图、不写回 left_edge/right_edge。
+ * 若左边锚点也不可用，调用者退回 error=0 的虚拟直道，不再使用被开口拉偏的双边中线。
+ */
+static uint8 ring_exit_guide_error(int16 *error)
+{
+    int y, n = 0, near_y = 0, far_y = 0;
+    float sx = 0, sy = 0, sxy = 0, syy = 0, slope, offset;
+
+    for (y = LAST_Y; y >= top_row; --y)
+    {
+        int l = left_edge[y], w = road_width[y];
+        float x;
+
+        if (w < 16 || l <= 2) continue;
+        x = l + w * 0.5f - LAST_X * 0.5f;
+        if (x < -100.0f || x > 100.0f) continue;
+        if (!n) near_y = y;
+        far_y = y;
+        sx += x; sy += y; sxy += x * y; syy += y * y;
+        ++n;
+    }
+    if (n < 3) return 0;
+    slope = (n * sxy - sx * sy) / (n * syy - sy * sy);
+    offset = sx / n + slope * ((near_y + 2 * far_y) / 3.0f - sy / n);
+    if (offset > 60.0f) offset = 60.0f;
+    if (offset < -60.0f) offset = -60.0f;
+    *error = (int16)(offset + (offset < 0 ? -0.5f : 0.5f));
+    return 1;
+}
+
 static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
                         uint8 *valid, int16 *error)
 {
@@ -819,6 +853,19 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
     if (ring_state == CAR_ELEM_RING_EXIT)
     {
+        int16 guide_error;
+        if (ring_exit_guide_error(&guide_error))
+        {
+            *error = guide_error;
+            *valid = 1;
+        }
+        else
+        {
+            /* 没有可靠左锚点时，按“回原直道”的虚拟直线走，不用被开口拉偏的旧中线。 */
+            *error = 0;
+            *valid = 1;
+        }
+
         have = ring_measure(ring_strip, &l, &r, &width, &n);
         if (have && n >= 10)
         {
