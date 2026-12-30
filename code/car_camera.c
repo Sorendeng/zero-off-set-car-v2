@@ -671,6 +671,27 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_update_reference(state, *valid, *error);
         if (!ring_lane_width || ring_reference_frames < RING_REFERENCE_FRAMES) return;
 
+        if (ring_exit_skipped)
+        {
+            /* 第一次出口已跳过。真实入口未必再次出现图1闭环黑洞，
+             * 直接等待左侧独立白岔重现，再由 R-FORK 的宽度确认进入 R-TURN。 */
+            int rows, maxw, fork;
+            ring_fork_metrics(&rows, &maxw);
+            fork = rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH;
+            ring_left_now = (uint8)fork;
+            ring_push((uint8)fork);
+            if (ring_ones(ring_history) >= RING_FORK_CONFIRM_HITS)
+            {
+                ring_state = CAR_ELEM_RING_FORK;
+                ring_state_frame = frame;
+                ring_history = 0;
+                ring_normal_count = 0;
+                ring_last_state = ring_state;
+                state->sharp_turn = 0;
+            }
+            return;
+        }
+
         if (*valid) hole = ring_hole_seen();
         ring_left_now = hole;
         ring_push(hole);
