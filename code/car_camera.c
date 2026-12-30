@@ -268,11 +268,10 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 
 /* 图3：右侧分支显著变宽，才给最终右转 */
 #define RING_FORK_TURN_WIDTH      20
-#define RING_FORK_FALLBACK_FRAMES  5    /* 形态不完美时，确认分岔后最多等5帧，减少转向延迟 */
+#define RING_FORK_FALLBACK_FRAMES 10    /* 形态不完美时，确认分岔后最多等10帧 */
 #define RING_PASS_CLEAR_FRAMES    3     /* 出口后等到右岔信号连续消失3帧 */
 #define RING_PASS_MAX_FRAMES      100   /* PASS 超时兜底 */
-#define RING_POST_PASS_SETTLE_FRAMES 0    /* PASS后不额外等待，立即用宽右岔响应入口 */
-#define RING_WIDE_CONFIRM_HITS      1     /* 宽右岔(>=20px)已很强，首帧即触发转向 */
+#define RING_POST_PASS_SETTLE_FRAMES 10   /* PASS后先等并道分叉稳定，再找真正入口 */
 #define RING_POST_PASS_MAX_FRAMES 300     /* PASS后约6秒内找不到入口则锁定本轮，防普通转弯误触 */
 #define RING_ENTRY_MAX_ERROR       16     /* 入口检测要求直道/小偏差，排除普通转弯 */
 #define RING_ENTRY_WINDOW_TICKS   (7000U / CAR_CONTROL_MS)   /* 启动后0~7s允许环岛识别/入环 */
@@ -755,7 +754,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
                            *valid);
             ring_left_now = wide;
             ring_wide_history = (uint8)(((ring_wide_history << 1) | (wide ? 1U : 0U)) & RING_HISTORY_MASK);
-            if (ring_ones(ring_wide_history) >= RING_WIDE_CONFIRM_HITS)
+            if (ring_ones(ring_wide_history) >= RING_FORK_CONFIRM_HITS)
             {
                 ring_state = CAR_ELEM_RING_TURN;
                 ring_state_frame = frame;
@@ -798,7 +797,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
                            maxw >= RING_FORK_TURN_WIDTH &&
                            *valid);
             ring_wide_history = (uint8)(((ring_wide_history << 1) | (wide ? 1U : 0U)) & RING_HISTORY_MASK);
-            if (ring_ones(ring_wide_history) >= RING_WIDE_CONFIRM_HITS)
+            if (ring_ones(ring_wide_history) >= RING_FORK_CONFIRM_HITS)
             {
                 ring_exit_skipped = 1;
                 ring_state = CAR_ELEM_RING_PASS;
