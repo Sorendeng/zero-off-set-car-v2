@@ -104,7 +104,9 @@ void car_control_tick(void)
             if(duty2 < CAR_START_DUTY) duty2=CAR_START_DUTY;
             ++start_ticks;
         }
-        if(forward1==0 || forward2==0)
+        /* 左轮编码器损坏：CAR_LEFT_STALL_PROTECT=0 时左轮零反馈不再触发停车；
+         * 右轮 forward2==0 的无反馈保护仍然有效。 */
+        if((CAR_LEFT_STALL_PROTECT && forward1==0) || forward2==0)
         {
             if(++stall_ticks>=CAR_STALL_MS/CAR_CONTROL_MS) stop_drive(CAR_STALL);
         }

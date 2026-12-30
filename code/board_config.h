@@ -41,6 +41,7 @@
 #define CAR_FRAME_TIMEOUT_MS  150
 #define CAR_MAIN_TIMEOUT_MS   300
 #define CAR_STALL_MS          2000 // 2s：给从零起步的控制足够时间；起转后若仍无反馈即停
+#define CAR_LEFT_STALL_PROTECT 0    // 左轮编码器已损坏：0=关闭左轮无反馈停车；右轮保护不受影响
 // 在编译期拒绝明显不合法的配置，避免错误的计数符号或PWM限幅。
 #if (CAR_ENCODER1_SIGN != 1 && CAR_ENCODER1_SIGN != -1) || (CAR_ENCODER2_SIGN != 1 && CAR_ENCODER2_SIGN != -1)
 #error Encoder signs must be +1 or -1
