@@ -267,11 +267,11 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 #define RING_SEEN_TIMEOUT_FRAMES  120   /* 只见到闭环却等不到分岔，退回空闲 */
 
 /* 图3：右侧分支显著变宽，才给最终右转 */
-#define RING_FORK_TURN_WIDTH      20
+#define RING_FORK_TURN_WIDTH      26     /* 宽右岔最终阈值20→26：等分叉更宽再右转，避免过早切内圈 */
 #define RING_FORK_FALLBACK_FRAMES 10    /* 形态不完美时，确认分岔后最多等10帧 */
 #define RING_PASS_CLEAR_FRAMES    3     /* 出口后等到右岔信号连续消失3帧 */
 #define RING_PASS_MAX_FRAMES      100   /* PASS 超时兜底 */
-#define RING_POST_PASS_SETTLE_FRAMES 10   /* PASS后先等并道分叉稳定，再找真正入口 */
+#define RING_POST_PASS_SETTLE_FRAMES 16   /* 速度70后按10×110/70≈16帧补偿，延后到原转向点 */
 #define RING_POST_PASS_MAX_FRAMES 300     /* PASS后约6秒内找不到入口则锁定本轮，防普通转弯误触 */
 #define RING_ENTRY_MAX_ERROR       16     /* 入口检测要求直道/小偏差，排除普通转弯 */
 #define RING_ENTRY_WINDOW_TICKS   (4000U / CAR_CONTROL_MS)   /* 启动后0~4s允许环岛识别/入环 */
