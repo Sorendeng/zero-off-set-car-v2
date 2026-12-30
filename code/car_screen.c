@@ -146,7 +146,7 @@ void car_screen_status(const car_state_t *state)
         screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
         return;
     }
-    snprintf(text, sizeof(text), "LEFT:%s 1/4 CAM %s %s",
+    snprintf(text, sizeof(text), "RIGHT:%s 1/4 CAM %s %s",
              !fresh ? "--" : car_left_branch() ? "Y" : "N",
              state->running ? "RUN" : "PARK",
              !state->camera_ok ? "--" : mt9v03x_config_bus() == MT9V03X_SCCB ? "SCCB" : "UART");

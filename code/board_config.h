@@ -30,7 +30,7 @@
 #define CAR_ENCODER2_SIGN     1
 #define CAR_TARGET_COUNTS     110
 #define CAR_TURN_COUNTS       80
-#define CAR_SHARP_COUNTS      55
+#define CAR_SHARP_COUNTS      70
 #define CAR_ROUNDABOUT_COUNTS 60 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
