@@ -235,7 +235,7 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
  * CAR_ELEM_RING_FORK   (图2) 黑洞消失后，左侧出现由黑色楔形隔开的独立白岔路；
  *                            确认左侧分支是入环路线，仍沿中线。
  * CAR_ELEM_RING_TURN   (图3) 左侧分支的宽度明显变大（最终信号），
- *                            强制给左转偏置并保持一段帧数。
+ *                            补出左岔白段的中线（最宽行的中心）作为入环虚拟中线。
  * CAR_ELEM_RING_INSIDE      进入环内，恢复原有中线循迹，等右侧出口。
  * CAR_ELEM_RING_EXIT        右侧出口确认，继续沿中线并回原直道；直道稳定后锁定结束。
  *
@@ -274,7 +274,7 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 #define RING_PASS_CLEAR_FRAMES    3     /* 出口后等到左岔信号连续消失3帧 */
 #define RING_PASS_MAX_FRAMES      100   /* PASS 超时兜底 */
 #define RING_TURN_FRAMES          20    /* 左转偏置保持帧数（50fps约0.4s） */
-#define RING_TURN_BIAS            38    /* track_error=-38px（右正左负，舵机近满左） */
+#define RING_TURN_BIAS            38    /* 左岔看不到时的默认入环虚拟中线（右正左负） */
 
 #define RING_INSIDE_MIN_FRAMES    30    /* 入环后至少30帧才认出口 */
 #define RING_INSIDE_MAX_FRAMES    600
@@ -294,6 +294,7 @@ static uint8 ring_left_now;
 static uint32 ring_state_frame;
 static uint32 ring_enter_frame;
 static uint32 ring_start_tick;          /* 本次按下 START 的 10ms 时基 */
+static int16 ring_turn_error;           /* R-TURN 的左岔虚拟中线误差 */
 
 /* 直道基准：同一采样带内的平均宽度和左右位置，用于环内出口判断。 */
 static int ring_lane_width;
@@ -519,13 +520,13 @@ static uint8 ring_row_white(int y, int x)
     return 0;
 }
 
-static void ring_fork_metrics(int *row_count, int *max_width)
+static void ring_fork_metrics(int *row_count, int *max_width, int *center_error)
 {
-    int y, rows = 0, maxw = 0;
+    int y, rows = 0, maxw = 0, center_err = 0;
 
     for (y = RING_FORK_SCAN_TOP; y <= RING_FORK_SCAN_BOTTOM; ++y)
     {
-        int main_l = MT9V03X_W / 2, main_r = main_l, x, best = 0;
+        int main_l = MT9V03X_W / 2, main_r = main_l, x, best = 0, best_sum = 0;
 
         if (!ring_row_white(y, main_l)) continue;
         while (main_l > 0 && ring_row_white(y, main_l - 1)) --main_l;
@@ -541,18 +542,26 @@ static void ring_fork_metrics(int *row_count, int *max_width)
                 while (x < main_l && ring_row_white(y, x)) ++x;
                 w = x - s;
                 if (s > 1 && w >= RING_FORK_MIN_WIDTH && main_l - x >= 3 && w > best)
+                {
                     best = w;
+                    best_sum = s + (x - 1);       /* 两倍左岔中心 x */
+                }
             }
             else ++x;
         }
         if (best >= RING_FORK_MIN_WIDTH)
         {
             ++rows;
-            if (best > maxw) maxw = best;
+            if (best > maxw)
+            {
+                maxw = best;
+                center_err = (best_sum - LAST_X) / 2;   /* 中心相对图像中心的像素偏差 */
+            }
         }
     }
     *row_count = rows;
     *max_width = maxw;
+    *center_error = center_err;
 }
 
 /* 仅在普通直道、识别有效且居中时学习/缓慢更新参考。 */
@@ -635,6 +644,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_was_running = 0;
         ring_done = 0;
         ring_exit_skipped = 0;
+        ring_turn_error = -(int16)RING_TURN_BIAS;
         ring_history = 0;
         ring_normal_count = 0;
         ring_state_frame = 0;
@@ -649,6 +659,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_start_tick = car_control_time(); /* 本轮的30秒从此刻重新计时 */
         ring_state = 0;
         ring_done = 0;
+        ring_turn_error = -(int16)RING_TURN_BIAS;
         ring_exit_skipped = 0;
         ring_last_state = 0;
         ring_history = 0;
@@ -698,8 +709,8 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
         if (!hole && *valid)
         {
-            int rows, maxw, fork;
-            ring_fork_metrics(&rows, &maxw);
+            int rows, maxw, center_err, fork;
+            ring_fork_metrics(&rows, &maxw, &center_err);
             fork = rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH;
             ring_left_now = (uint8)fork;
             ring_push((uint8)fork);
@@ -732,8 +743,8 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
     if (ring_state == CAR_ELEM_RING_FORK)
     {
-        int rows, maxw;
-        ring_fork_metrics(&rows, &maxw);
+        int rows, maxw, center_err;
+        ring_fork_metrics(&rows, &maxw, &center_err);
         ring_left_now = (uint8)(rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH);
 
         if (maxw >= RING_FORK_TURN_WIDTH ||
@@ -757,8 +768,12 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
             ring_state = CAR_ELEM_RING_TURN;
             ring_last_state = ring_state;
             state->sharp_turn = 1;
-            /* 图3已经出现，立刻开始左转；不能只靠原中线等它自己拐。 */
-            *error = -(int16)RING_TURN_BIAS;
+            /* 补出左岔白段的中心线作为入环虚拟中线（图3约 -36px）。 */
+            if (rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH && center_err < 0)
+                ring_turn_error = (int16)center_err;
+            else
+                ring_turn_error = -(int16)RING_TURN_BIAS;   /* 异常兜底 */
+            *error = ring_turn_error;
             *valid = 1;
         }
         return;
@@ -766,10 +781,10 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
     if (ring_state == CAR_ELEM_RING_PASS)
     {
-        int rows, maxw;
+        int rows, maxw, center_err;
         uint8 fork_now;
 
-        ring_fork_metrics(&rows, &maxw);
+        ring_fork_metrics(&rows, &maxw, &center_err);
         fork_now = (uint8)(rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH);
         ring_left_now = fork_now;
         ring_normal_count = (uint8)(fork_now ? 0 : ring_normal_count + 1);
@@ -800,8 +815,18 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
             ring_last_state = ring_state;
             return;
         }
-        /* 强制左偏；帧超时/丢线也要让舵机执行这次入环打角。 */
-        *error = -(int16)RING_TURN_BIAS;
+        /* 入环补线：动态跟踪左岔白段中心作为虚拟中线；左岔暂时消失就保持上一帧。 */
+        {
+            int rows, maxw, center_err;
+            ring_fork_metrics(&rows, &maxw, &center_err);
+            if (rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH && center_err < 0)
+            {
+                if (center_err > -6) center_err = -6;
+                if (center_err < -60) center_err = -60;
+                ring_turn_error = (int16)center_err;
+            }
+        }
+        *error = ring_turn_error;
         *valid = 1;
         state->sharp_turn = 1;
         ring_left_now = 0;
@@ -907,7 +932,7 @@ void car_camera_init(car_state_t *state)
     state->track_error = 0;
     state->track_element = CAR_ELEM_NONE;
     memset(road_width, 0, sizeof(road_width));
-    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_exit_skipped = 0; ring_history = 0; ring_start_tick = 0;
+    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_exit_skipped = 0; ring_history = 0; ring_start_tick = 0; ring_turn_error = -(int16)RING_TURN_BIAS;
     ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
     ring_state_frame = 0; ring_enter_frame = 0; ring_reset_reference();
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
