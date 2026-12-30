@@ -239,7 +239,7 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
  * CAR_ELEM_RING_INSIDE      进入环内，恢复原有中线循迹，等右侧出口。
  * CAR_ELEM_RING_EXIT        右侧出口确认，继续沿中线并回原直道；直道稳定后锁定结束。
  *
- * 环岛一共五个状态阶段（+空闲），只使用摄像头图像和帧计数，不用陀螺仪/编码器里程。
+ * 环岛一共六个状态阶段（+空闲），只使用摄像头图像和帧计数，不用陀螺仪/编码器里程。
  * 阈值是按实拍屏幕的 188x120 二值图量出的设计初值，必须按实车继续微调。
  */
 #define RING_BAND_ROWS            16
@@ -269,6 +269,8 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 /* 图3：左侧分支显著变宽，才给最终左转 */
 #define RING_FORK_TURN_WIDTH      20
 #define RING_FORK_FALLBACK_FRAMES 10    /* 形态不完美时，确认分岔后最多等10帧 */
+#define RING_PASS_CLEAR_FRAMES    3     /* 出口后等到左岔信号连续消失3帧 */
+#define RING_PASS_MAX_FRAMES      100   /* PASS 超时兜底 */
 #define RING_TURN_FRAMES          20    /* 左转偏置保持帧数（50fps约0.4s） */
 #define RING_TURN_BIAS            38    /* track_error=-38px（右正左负，舵机近满左） */
 
@@ -282,6 +284,7 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 static uint8 ring_state;                /* 0=空闲或 CAR_ELEM_RING_SEEN..EXIT */
 static uint8 ring_was_running;
 static uint8 ring_done;                 /* 本轮已完成环岛，屏蔽再次入环 */
+static uint8 ring_exit_skipped;         /* 第一次完整信号是出口，已直行跳过 */
 static uint8 ring_history;
 static uint8 ring_normal_count;
 static uint8 ring_last_state;
@@ -594,6 +597,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_state = 0;
         ring_was_running = 0;
         ring_done = 0;
+        ring_exit_skipped = 0;
         ring_history = 0;
         ring_normal_count = 0;
         ring_state_frame = 0;
@@ -607,6 +611,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_was_running = 1;
         ring_state = 0;
         ring_done = 0;
+        ring_exit_skipped = 0;
         ring_last_state = 0;
         ring_history = 0;
         ring_normal_count = 0;
@@ -616,7 +621,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
     }
 
     /* 进入最终左转前，普通十字拥有最高优先级：发现十字立刻取消环岛候选。 */
-    if (cross && ring_state < CAR_ELEM_RING_TURN)
+    if (cross && (ring_state < CAR_ELEM_RING_TURN || ring_state == CAR_ELEM_RING_PASS))
     {
         ring_state = 0;
         ring_history = 0;
@@ -695,15 +700,51 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         if (maxw >= RING_FORK_TURN_WIDTH ||
             (uint32)(frame - ring_state_frame) >= RING_FORK_FALLBACK_FRAMES)
         {
-            ring_state = CAR_ELEM_RING_TURN;
             ring_state_frame = frame;
             ring_history = 0;
             ring_normal_count = 0;
+
+            /* 图5：沿直道向上先遇到的是出口，第一次完整序列不能拐进去。 */
+            if (!ring_exit_skipped)
+            {
+                ring_exit_skipped = 1;
+                ring_state = CAR_ELEM_RING_PASS;
+                ring_last_state = ring_state;
+                state->sharp_turn = 0;
+                ring_left_now = 0;
+                return;
+            }
+
+            ring_state = CAR_ELEM_RING_TURN;
             ring_last_state = ring_state;
             state->sharp_turn = 1;
             /* 图3已经出现，立刻开始左转；不能只靠原中线等它自己拐。 */
             *error = -(int16)RING_TURN_BIAS;
             *valid = 1;
+        }
+        return;
+    }
+
+    if (ring_state == CAR_ELEM_RING_PASS)
+    {
+        int rows, maxw;
+        uint8 fork_now;
+
+        ring_fork_metrics(&rows, &maxw);
+        fork_now = (uint8)(rows >= RING_FORK_MIN_ROWS && maxw >= RING_FORK_MIN_WIDTH);
+        ring_left_now = fork_now;
+        ring_normal_count = (uint8)(fork_now ? 0 : ring_normal_count + 1);
+
+        /* 出口左侧的白岔消失后，主直道恢复；回到空闲，等真正的入环口。 */
+        if (ring_normal_count >= RING_PASS_CLEAR_FRAMES ||
+            (uint32)(frame - ring_state_frame) >= RING_PASS_MAX_FRAMES)
+        {
+            ring_state = 0;
+            ring_history = 0;
+            ring_normal_count = 0;
+            ring_state_frame = frame;
+            ring_left_now = 0;
+            state->sharp_turn = 0;
         }
         return;
     }
@@ -800,8 +841,8 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
 
 const char *car_camera_element_name(uint8 element)
 {
-    static const char *names[] = {"NONE", "CROSS", "R-SEEN", "R-FORK", "R-TURN", "R-INSIDE", "R-EXIT"};
-    return element <= CAR_ELEM_RING_EXIT ? names[element] : "NONE";
+    static const char *names[] = {"NONE", "CROSS", "R-SEEN", "R-FORK", "R-TURN", "R-INSIDE", "R-EXIT", "R-PASS"};
+    return element <= CAR_ELEM_RING_PASS ? names[element] : "NONE";
 }
 
 void car_camera_init(car_state_t *state)
@@ -814,7 +855,7 @@ void car_camera_init(car_state_t *state)
     state->track_error = 0;
     state->track_element = CAR_ELEM_NONE;
     memset(road_width, 0, sizeof(road_width));
-    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_history = 0;
+    ring_state = 0; ring_was_running = 0; ring_done = 0; ring_exit_skipped = 0; ring_history = 0;
     ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
     ring_state_frame = 0; ring_enter_frame = 0; ring_reset_reference();
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
@@ -846,7 +887,7 @@ void car_camera_poll(car_state_t *state)
         camera_search();
         {
             uint8 cross = 0;
-            if (ring_state < CAR_ELEM_RING_TURN)
+            if (ring_state < CAR_ELEM_RING_TURN || ring_state == CAR_ELEM_RING_PASS)
             {
                 cross = camera_cross();
                 if (cross) state->track_element = CAR_ELEM_CROSS;
