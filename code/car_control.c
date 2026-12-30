@@ -61,8 +61,13 @@ void car_control_tick(void)
     ++ticks;
     car_encoder_poll();
     // Raw forward signs are (-,+). Keep display raw, normalize only for control.
-    forward1 = -car_encoder1_speed;
     forward2 = car_encoder2_speed;
+#if CAR_USE_SPEED2_FEEDBACK
+    /* encoder1损坏：左右轮速度环都用speed2反馈，避免左轮PI无反馈积分到限幅。 */
+    forward1 = forward2;
+#else
+    forward1 = -car_encoder1_speed;
+#endif
     car_keys_tick();
     if(published_frames!=last_frames) { last_frames=published_frames; frame_tick=ticks; }
     start=start_request; stop=stop_request;
@@ -89,7 +94,8 @@ void car_control_tick(void)
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
         duty2=(uint16)car_pid_step(&pid2,target,(float)forward2,
                                   CAR_SPEED_KP,CAR_SPEED_KI,CAR_SPEED_KD,CAR_DUTY_LIMIT);
-        /* Trim only the faster wheel in turns, up to 2 percentage points. */
+        /* Trim only the faster wheel in turns, up to 2 percentage points.
+         * Speed2共享时 forward1==forward2，差速修整自动为0，不会被坏编码器的0值误判。 */
         if(turning && forward1 >= 0 && forward2 >= 0)
         {
             int32 delta = forward1 - forward2;
