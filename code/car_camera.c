@@ -259,8 +259,8 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 #define RING_FLOOD_STACK          384   /* 小栈：只用于候选暗区的 scanline flood */
 
 /* 图2：右侧独立岔路 */
-#define RING_FORK_SCAN_TOP         20    /* 只看真正的分岔区，避开底部杂散白块 */
-#define RING_FORK_SCAN_BOTTOM      60
+#define RING_FORK_SCAN_TOP         50    /* 原20~60；按屏高120的1/4(30px)下移到50~90 */
+#define RING_FORK_SCAN_BOTTOM      90
 #define RING_FORK_MIN_WIDTH       5
 #define RING_FORK_MIN_ROWS        2
 #define RING_FORK_CONFIRM_HITS    2     /* 5 帧里至少 2 帧 */
