@@ -274,8 +274,8 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 #define RING_POST_PASS_SETTLE_FRAMES 10   /* PASS后先等并道分叉稳定，再找真正入口 */
 #define RING_POST_PASS_MAX_FRAMES 300     /* PASS后约6秒内找不到入口则锁定本轮，防普通转弯误触 */
 #define RING_ENTRY_MAX_ERROR       16     /* 入口检测要求直道/小偏差，排除普通转弯 */
-#define RING_ENTRY_WINDOW_TICKS   (7000U / CAR_CONTROL_MS)   /* 启动后0~7s允许环岛识别/入环 */
-#define RING_EXIT_WINDOW_TICKS    (12000U / CAR_CONTROL_MS)  /* 启动后0~12s允许环内出环检测/补线 */
+#define RING_ENTRY_WINDOW_TICKS   (4000U / CAR_CONTROL_MS)   /* 启动后0~4s允许环岛识别/入环 */
+#define RING_EXIT_WINDOW_TICKS    (10000U / CAR_CONTROL_MS)  /* 启动后0~10s允许环内出环检测/补线 */
 #define RING_TURN_FRAMES          20    /* 右转偏置保持帧数（50fps约0.4s） */
 #define RING_TURN_BIAS            38    /* track_error=+38px（右正左负，舵机近满右） */
 

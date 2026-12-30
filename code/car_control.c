@@ -12,8 +12,12 @@ static uint16 stall_ticks;
 static uint16 start_ticks;
 static car_pid_t pid1, pid2;
 static volatile uint8 turning, sharp, roundabout;
+static uint32 run_start_tick;
 static int speed_target(void)
 {
+    /* 启动后0~10s强制目标70；到10s后恢复原来的环岛/急弯/转向/直道速度优先级。 */
+    if (run && (uint32)(ticks - run_start_tick) < CAR_START_FORCE_SPEED_MS / CAR_CONTROL_MS)
+        return CAR_START_FORCE_SPEED_COUNTS;
     if (roundabout) return CAR_ROUNDABOUT_COUNTS;
     if (sharp) return CAR_SHARP_COUNTS;
     return turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
@@ -21,7 +25,7 @@ static int speed_target(void)
 static uint16 duty1, duty2;
 static void stop_drive(uint8 why)
 {
-    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0; roundabout=0;
+    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0; roundabout=0; run_start_tick=0;
     car_pid_reset(&pid1); car_pid_reset(&pid2);
 }
 unsigned int car_control_time(void) { return ticks; }
@@ -78,7 +82,7 @@ void car_control_tick(void)
         if(!CAR_DRIVE_ENABLE) stop_drive(CAR_DISABLED);
         else if(!valid) stop_drive(CAR_NO_TRACK);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
-        else { run=1; reason=CAR_RUN; start_ticks=0; }
+        else { run=1; reason=CAR_RUN; start_ticks=0; run_start_tick=ticks; }
     }
     if(run)
     {
