@@ -633,6 +633,17 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
     int l = 0, r = 0, width = 0, n = 0, gap;
     uint8 have;
 
+#if !CAR_ROUNDABOUT_ENABLE
+    (void)state; (void)frame; (void)cross; (void)valid; (void)error;
+    ring_state = 0;
+    ring_done = 1;
+    ring_history = 0;
+    ring_normal_count = 0;
+    ring_left_now = 0;
+    ring_exit_skipped = 0;
+    return;
+#endif
+
     if (!state->running)
     {
         ring_state = 0;
