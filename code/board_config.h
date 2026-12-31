@@ -12,7 +12,7 @@
 #define CAR_MOTOR1_FORWARD     0   // 电机1前进时方向引脚的电平，需实车确认
 #define CAR_MOTOR2_FORWARD     1   // 电机2前进电平；镜像安装可能与电机1相反
 #define CAR_SERVO_CENTER_US    1520 // 舵机回中脉宽，单位微秒；S-U400标称中位，机械回中仍需校准
-#define CAR_SERVO_LIMIT_US     200  // 相对中位最多偏移200微秒，限制转向幅度
+#define CAR_SERVO_LIMIT_US     170  // 原200us的85%（最大转角缩至85%），限制转向幅度
 #define CAR_SERVO_SIGN         -1    // 纠偏方向：若转向反了，在1与-1之间切换
 // Futaba S-U400：规格标称脉宽920/1520/2120us，支持周期3～30ms。
 // 保留50Hz(20ms)，不使用S.BUS。机械连杆限位由CENTER/LIMIT进一步收窄。
