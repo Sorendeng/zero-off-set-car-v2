@@ -233,11 +233,12 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
  * 完全替换旧的闭环/左岔/宽右岔状态机。检测顺序：
  *
  *  NONE
- *   1) 直道右侧出现“白色夹角”：右侧白区相对已学直道宽度向右成楔形展开
- *      （RING_WHITE_*），只布防，不转向。
+ *   1) 直道远处出现“白色夹角”：近尖顶的大白楔，顶端窄、向下快速展开
+ *      且中心向右移（RING_WHITE_*，图1/2），只布防，不转向。
  *  R-WHITE
- *   2) 直道与右前分叉之间出现由暗缝构成的“黑色尖角”
- *      （RING_BLACK_*），作为入环转向信号 → R-TURN。
+ *   2) 直道与右前分叉之间出现“黑色尖角”：画面靠上的暗缝+右白条，
+ *      且暗区连通画面边界（图3/4）→ R-TURN。图1/2的闭合椭圆孔
+ *      洪泛到不了边界，不会误当黑尖角。
  *  R-TURN
  *   固定向右 +38px、保持20帧，把车带进环岛。
  *  R-INSIDE
@@ -256,23 +257,34 @@ static uint8 camera_line_error(int16 *error, car_state_t *state)
 #define RING_ENTRY_WINDOW_TICKS   (5000U / CAR_CONTROL_MS)
 #define RING_EXIT_WINDOW_TICKS    (15000U / CAR_CONTROL_MS)
 
-/* --- 第一信号：右侧白色夹角（相对已学直道宽度的右侧额外白楔形） --- */
-#define RING_WHITE_SCAN_TOP        24
-#define RING_WHITE_SCAN_BOTTOM     96
-#define RING_WHITE_MIN_EXTRA       8    /* 灵敏度：12→8，右侧超出直道基准宽度的最小像素 */
-#define RING_WHITE_MIN_ROWS        3    /* 灵敏度：5→3，至少多少行满足外扩 */
-#define RING_WHITE_MIN_GROW        8    /* 灵敏度：12→8，楔形上下额外宽度差 */
-#define RING_WHITE_CONFIRM_HITS    1    /* 灵敏度：2→1，5帧里至少1帧 */
-#define RING_WHITE_STABLE_FRAMES   2    /* 灵敏度：3→2，先有2帧有效直道再接受白夹角 */
-#define RING_ENTRY_MAX_ERROR       24   /* 灵敏度：16→24，布防时最大允许误差 */
+/* --- 第一信号：右侧白色夹角（图1/2 标定）
+ * 图1/2 的实测外形是“近尖顶的大白楔”：顶端宽约10~20px，随后20行内
+ * 展宽到100px以上，中心明显向右移，右边线向右下方大幅展开。
+ * 不依赖闭合黑洞形状，也不再用“右侧多12px”这种容易误触的宽度差。 */
+#define RING_WHITE_TIP_TOP          8
+#define RING_WHITE_TIP_BOTTOM       44
+#define RING_WHITE_TIP_MAX_WIDTH    28   /* 图1/2尖顶实测约10~20px */
+#define RING_WHITE_FAN_MIN_WIDTH    80   /* 下方扇面最小宽度 */
+#define RING_WHITE_FAN_MIN_GAIN     55   /* 相对尖顶的最小展宽 */
+#define RING_WHITE_FAN_MAX_ROWS     26   /* 向下看多少行找扇面 */
+#define RING_WHITE_CENTER_SHIFT     15   /* 扇面中心相对尖顶右移的最小像素 */
+#define RING_WHITE_RIGHT_GROW       40   /* 右边线相对尖顶向右伸出的最小像素 */
+#define RING_WHITE_CONFIRM_HITS     2    /* 5帧里至少2帧 */
+#define RING_WHITE_STABLE_FRAMES    3    /* 先有3帧有效直道再接受白夹角 */
+#define RING_WHITE_LOST_FRAMES      25   /* 布防后白楔连续丢失25帧则撤销 */
+#define RING_ENTRY_MAX_ERROR        30   /* 图2误差17px，放宽到30px */
 
-/* --- 转向信号：直道与右前分叉之间的黑色尖角（暗缝+独立右白条） --- */
-#define RING_BLACK_SCAN_TOP        20
-#define RING_BLACK_SCAN_BOTTOM     95
-#define RING_BLACK_MIN_GAP         2    /* 灵敏度：3→2，主白段到右分支暗缝最小值 */
-#define RING_BLACK_MIN_WIDTH       5    /* 灵敏度：8→5，右分支白条最小宽度 */
-#define RING_BLACK_MIN_ROWS        1    /* 灵敏度：2→1，至少1行出现该黑角 */
-#define RING_BLACK_CONFIRM_HITS    1    /* 成为转向信号的帧数（1=捕获即转） */
+/* --- 转向信号：直道与右前分叉之间的黑色尖角（图3/4 标定）
+ * 只在画面靠上的 y=22..48 找：中心主白段右侧隔一条暗缝有一根独立右白条。
+ * 图1/2 的闭合椭圆孔虽然也是“主白+右白”，但它被白区完全包围，洪泛
+ * 到不了画面边界，不能作为转向信号。图3/4 的黑尖角是开放连通的暗区。 */
+#define RING_BLACK_SCAN_TOP        22
+#define RING_BLACK_SCAN_BOTTOM     48
+#define RING_BLACK_MIN_GAP          4   /* 图3/4 暗缝实测宽约14~21px */
+#define RING_BLACK_MIN_WIDTH       12   /* 图3/4 右分支白条宽约30~57px */
+#define RING_BLACK_CONFIRM_HITS     1   /* 开放黑角出现即作为转向信号 */
+#define RING_FLOOD_STACK          384   /* uint16 栈，沿用省RAM的scanline flood */
+#define RING_BLACK_OPEN_MAX_AREA  1500  /* 超过此面积仍未碰边界则也按连通处理 */
 
 /* --- 入环打角 --- */
 #define RING_TURN_FRAMES           20   /* 50fps约0.4s */
@@ -296,6 +308,7 @@ static uint8 ring_history;
 static uint8 ring_normal_count;
 static uint8 ring_last_state;
 static uint8 ring_left_now;             /* 屏幕 RIGHT 指示灯：检测到的分叉提示 */
+static uint8 ring_white_lost;           /* WHITE布防后，白楔连续丢失帧数 */
 static uint32 ring_state_frame;
 static uint32 ring_start_tick;
 static int32 ring_yaw_start_mdeg;       /* 进入 R-TURN 时的陀螺仪累计角基线 */
@@ -333,65 +346,146 @@ static void ring_push(uint8 hit)
 static uint8 ring_pixel_white(int y, int x)
 {
     if (frame_snapshot[y][x] == 255) return 1;
+    if (frame_snapshot[y][x] == 128) return 0;   /* 洪泛临时标记，不是白 */
     if (y > 0 && y < LAST_Y &&
         frame_snapshot[y - 1][x] == 255 && frame_snapshot[y + 1][x] == 255) return 1;
     return 0;
 }
 
-/* 第一信号：右侧白色夹角。
- * 用 camera_line_error 在直道学到的逐行 road_width[y] 作为基准：
- *   extra = 实际右边界 - (左边界 + 学习宽度) = 右侧伸出的额外白区。
- * 若多行 extra>=12、且最高到最低行之间 extra 的长短变化>=12px，即认为出现向右张开的白色楔形。
+/* 第一信号：右侧白色夹角（由四张实拍照标定）。
+ * 只用 camera_search 给出的左右边界：找顶宽<=28px的尖顶行，向下26行内
+ * 同时满足：展宽到>=80px、增长>=55px、中心右移>=15px、右边线右移>=40px。
+ * 图1/2：顶端宽约10~20px，20行后宽100+px，中心右移约24~34px，全部命中。
  * 它只是布防信号，绝不单独使舵机转向。 */
 static uint8 ring_white_angle_seen(void)
 {
-    int y, rows = 0, min_extra = 0, max_extra = 0;
+    int y, k;
 
-    for (y = RING_WHITE_SCAN_TOP; y <= RING_WHITE_SCAN_BOTTOM; ++y)
+    for (y = RING_WHITE_TIP_TOP; y <= RING_WHITE_TIP_BOTTOM; ++y)
     {
-        int l = left_edge[y], r = right_edge[y], w = road_width[y], extra;
-        if (w < 16 || l <= 2 || r <= l) continue;
-        extra = r - (l + w);
-        if (extra < RING_WHITE_MIN_EXTRA) continue;
-        if (!rows) { min_extra = max_extra = extra; }
-        if (extra < min_extra) min_extra = extra;
-        if (extra > max_extra) max_extra = extra;
-        ++rows;
+        int l = left_edge[y], r = right_edge[y], w;
+        if (l <= 2 || r >= LAST_X - 2 || r <= l) continue;
+        w = r - l + 1;
+        if (w > RING_WHITE_TIP_MAX_WIDTH) continue;
+
+        for (k = 4; k <= RING_WHITE_FAN_MAX_ROWS; ++k)
+        {
+            int y2 = y + k, l2, r2, w2;
+            if (y2 > LAST_Y - 4) break;
+            l2 = left_edge[y2]; r2 = right_edge[y2];
+            if (l2 <= 2 || r2 <= l2) continue;
+            w2 = r2 - l2 + 1;
+            if (w2 >= RING_WHITE_FAN_MIN_WIDTH &&
+                w2 - w >= RING_WHITE_FAN_MIN_GAIN &&
+                (l2 + r2) - (l + r) >= 2 * RING_WHITE_CENTER_SHIFT &&
+                r2 - r >= RING_WHITE_RIGHT_GROW)
+                return 1;
+        }
     }
-    return (uint8)(rows >= RING_WHITE_MIN_ROWS && max_extra - min_extra >= RING_WHITE_MIN_GROW);
+    return 0;
 }
 
-/* 转向信号：直道与右前侧分叉路之间的黑色尖角。
- * 逐行从中心所在主白段向右找：隔着 >=3px 黑缝的独立白条宽>=8px，至少2行；
- * 该黑缝把直道白区与右前分叉白区隔开，形成可见的黑色尖角。 */
+/* 从候选暗缝做 scanline flood：把已访问暗像素临时标128，检查能否到达
+ * 画面任一边界（暗区是开放黑角）；0=被白区完全包围（闭合孔/假候选）。
+ * 标记在 ring_black_angle_seen() 末尾统一恢复为0，不占大 visited 数组。 */
+static uint16 ring_flood_stack[RING_FLOOD_STACK];
+
+static uint8 ring_dark_reaches_edge(int sy, int sx)
+{
+    uint16 top = 0;
+    uint32 count = 0;
+    uint8 touch = 0, over = 0;
+
+    if (frame_snapshot[sy][sx] != 0) return 0;
+    ring_flood_stack[top++] = (uint16)((sy << 8) | sx);
+
+    while (top > 0 && !touch && !over)
+    {
+        uint16 cell = ring_flood_stack[--top];
+        int cy = cell >> 8, cx = cell & 0xFF;
+        int xl, xr, i;
+
+        if (frame_snapshot[cy][cx] != 0) continue;
+        xl = xr = cx;
+        while (xl > 0 && frame_snapshot[cy][xl - 1] == 0) --xl;
+        while (xr < LAST_X && frame_snapshot[cy][xr + 1] == 0) ++xr;
+        for (i = xl; i <= xr; ++i) frame_snapshot[cy][i] = 128;
+        count += (uint32)(xr - xl + 1);
+        if (xl == 0 || xr == LAST_X || cy == 0 || cy == LAST_Y) touch = 1;
+        if (count > RING_BLACK_OPEN_MAX_AREA) over = 1;
+
+        if (!touch && !over)
+        {
+            for (i = 0; i < 2; ++i)
+            {
+                int yy = cy + (i ? 1 : -1);
+                int xx = xl;
+                if (yy < 0 || yy >= MT9V03X_H) continue;
+                while (xx <= xr)
+                {
+                    if (frame_snapshot[yy][xx] == 0)
+                    {
+                        if (top >= RING_FLOOD_STACK) { over = 1; break; }
+                        ring_flood_stack[top++] = (uint16)((yy << 8) | xx);
+                        while (xx <= xr && frame_snapshot[yy][xx] == 0) ++xx;
+                    }
+                    else ++xx;
+                }
+                if (over) break;
+            }
+        }
+    }
+    return (uint8)(touch || over);
+}
+
+/* 转向信号：直道与右前分叉之间的黑色尖角（图3/4）。
+ * 仅扫描 y=22..48：中心主白段右侧隔>=4px暗缝的独立右白条宽>=12px。
+ * 对暗缝中心做连通性检查：必须能洪泛到画面边界（开放黑角）；
+ * 图1/2 的闭合椭圆孔洪泛会被白区围住，不能触发转向。 */
 static uint8 ring_black_angle_seen(void)
 {
-    int y, rows = 0, maxw = 0;
+    int y, x;
+    uint8 found = 0, marked = 0;
 
-    for (y = RING_BLACK_SCAN_TOP; y <= RING_BLACK_SCAN_BOTTOM; ++y)
+    for (y = RING_BLACK_SCAN_TOP; y <= RING_BLACK_SCAN_BOTTOM && !found; ++y)
     {
-        int main_l = MT9V03X_W / 2, main_r = main_l, x, best = 0;
+        int main_l = MT9V03X_W / 2, main_r = main_l;
         if (!ring_pixel_white(y, main_l)) continue;
         while (main_l > 0 && ring_pixel_white(y, main_l - 1)) --main_l;
         while (main_r < LAST_X && ring_pixel_white(y, main_r + 1)) ++main_r;
         if (main_r - main_l + 1 < 10) continue;
 
         x = main_r + 1;
-        while (x <= LAST_X)
+        while (x <= LAST_X && !found)
         {
             if (ring_pixel_white(y, x))
             {
                 int s = x, w;
                 while (x <= LAST_X && ring_pixel_white(y, x)) ++x;
                 w = x - s;
-                if (s - main_r - 1 >= RING_BLACK_MIN_GAP && w >= RING_BLACK_MIN_WIDTH && w > best)
-                    best = w;
+                if (s - main_r - 1 >= RING_BLACK_MIN_GAP && w >= RING_BLACK_MIN_WIDTH)
+                {
+                    int gx;
+                    for (gx = main_r + 1; gx < s; ++gx)
+                        if (frame_snapshot[y][gx] == 0) break;
+                    if (gx < s)
+                    {
+                        marked = 1;
+                        if (ring_dark_reaches_edge(y, gx)) found = 1;
+                    }
+                }
             }
             else ++x;
         }
-        if (best >= RING_BLACK_MIN_WIDTH) { ++rows; if (best > maxw) maxw = best; }
     }
-    return (uint8)(rows >= RING_BLACK_MIN_ROWS && maxw >= RING_BLACK_MIN_WIDTH);
+
+    if (marked)
+    {
+        for (y = 0; y < MT9V03X_H; ++y)
+            for (x = 0; x < MT9V03X_W; ++x)
+                if (frame_snapshot[y][x] == 128) frame_snapshot[y][x] = 0;
+    }
+    return found;
 }
 
 /* 出环补线（沿用之前方案的右侧镜像版）：
@@ -440,6 +534,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_history = 0;
         ring_normal_count = 0;
         ring_left_now = 0;
+        ring_white_lost = 0;
         ring_state_frame = 0;
         ring_start_tick = 0;
         return;
@@ -455,6 +550,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         ring_history = 0;
         ring_normal_count = 0;
         ring_left_now = 0;
+        ring_white_lost = 0;
         ring_state_frame = 0;
         ring_yaw_start_mdeg = 0;
     }
@@ -500,7 +596,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
         /* 需要陀螺仪在线且静止零偏校准完成，否则不进入环岛流程。 */
         if (!state->imu_ok || !state->imu_yaw_ready) return;
         if (state->good_frames < RING_WHITE_STABLE_FRAMES) return;
-        if (*valid && !state->sharp_turn && magnitude(*error) <= RING_ENTRY_MAX_ERROR)
+        if (*valid && magnitude(*error) <= RING_ENTRY_MAX_ERROR)
             white = ring_white_angle_seen();
         ring_left_now = white;
         ring_push(white);
@@ -509,6 +605,7 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
             ring_state = CAR_ELEM_RING_WHITE;
             ring_state_frame = frame;
             ring_history = 0;
+            ring_white_lost = 0;
             ring_last_state = ring_state;
             state->sharp_turn = 0;
         }
@@ -518,9 +615,23 @@ static void ring_update(car_state_t *state, uint32 frame, uint8 cross,
     /* ---------------- 白夹角已布防：等黑色尖角作为入环转向信号 ---------------- */
     if (ring_state == CAR_ELEM_RING_WHITE)
     {
-        uint8 black = 0;
-        /* 灵敏度：黑尖角不要求 camera_line_error 有效，只看几何形状。 */
-        black = ring_black_angle_seen();
+        uint8 white = 0, black = 0;
+        if (*valid) white = ring_white_angle_seen();
+        if (white) ring_white_lost = 0;
+        else if (ring_white_lost < 255) ++ring_white_lost;
+
+        /* 一次误布防后不能一直挂着等转向：白楔持续消失就撤销。 */
+        if (ring_white_lost > RING_WHITE_LOST_FRAMES)
+        {
+            ring_state = 0;
+            ring_history = 0;
+            ring_white_lost = 0;
+            ring_left_now = 0;
+            return;
+        }
+
+        /* 转向信号：只接受能连到画面边界的开放黑尖角，不接受闭合孔。 */
+        if (*valid) black = ring_black_angle_seen();
         ring_left_now = black;
         ring_push(black);
         if (ring_ones(ring_history) >= RING_BLACK_CONFIRM_HITS)
@@ -649,7 +760,7 @@ void car_camera_init(car_state_t *state)
     state->track_element = CAR_ELEM_NONE;
     memset(road_width, 0, sizeof(road_width));
     ring_state = 0; ring_was_running = 0; ring_done = 0; ring_history = 0;
-    ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0;
+    ring_normal_count = 0; ring_last_state = 0; ring_left_now = 0; ring_white_lost = 0;
     ring_state_frame = 0; ring_start_tick = 0; ring_yaw_start_mdeg = 0;
     memset(frame_snapshot, 0, sizeof(frame_snapshot));
     top_row = MT9V03X_H;
