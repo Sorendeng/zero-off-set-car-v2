@@ -12,16 +12,8 @@ static uint16 stall_ticks;
 static uint16 start_ticks;
 static car_pid_t pid1, pid2;
 static volatile uint8 turning, sharp, roundabout;
-#if CAR_START_FORCE_SPEED_ENABLE
-static uint32 run_start_tick;
-#endif
 static int speed_target(void)
 {
-#if CAR_START_FORCE_SPEED_ENABLE
-    /* 启动后0~10s强制目标；CAR_START_FORCE_SPEED_ENABLE=0 时整段覆盖被编译掉。 */
-    if (run && (uint32)(ticks - run_start_tick) < CAR_START_FORCE_SPEED_MS / CAR_CONTROL_MS)
-        return CAR_START_FORCE_SPEED_COUNTS;
-#endif
     if (roundabout) return CAR_ROUNDABOUT_COUNTS;
     if (sharp) return CAR_SHARP_COUNTS;
     return turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
@@ -86,11 +78,7 @@ void car_control_tick(void)
         if(!CAR_DRIVE_ENABLE) stop_drive(CAR_DISABLED);
         else if(!valid) stop_drive(CAR_NO_TRACK);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
-        else { run=1; reason=CAR_RUN; start_ticks=0;
-#if CAR_START_FORCE_SPEED_ENABLE
-            run_start_tick=ticks;
-#endif
-        }
+        else { run=1; reason=CAR_RUN; start_ticks=0; }
     }
     if(run)
     {

@@ -7,10 +7,10 @@
 /* 对外显示用的元素类型（与 car_camera.c 内部状态机对应） */
 #define CAR_ELEM_NONE       0
 #define CAR_ELEM_CROSS      1
-/* 右侧环岛 6 个阶段 + 空闲；按图1→图2→图3顺序推进。 */
-#define CAR_ELEM_RING_SEEN   2   /* 图1：右上闭环 */
-#define CAR_ELEM_RING_FORK   3   /* 图2：右侧独立分岔 */
-#define CAR_ELEM_RING_TURN   4   /* 图3：最终信号，强制右转 */
+/* 左侧环岛 6 个阶段 + 空闲；按图1→图2→图3顺序推进。 */
+#define CAR_ELEM_RING_SEEN   2   /* 图1：左上闭环 */
+#define CAR_ELEM_RING_FORK   3   /* 图2：左侧独立分岔 */
+#define CAR_ELEM_RING_TURN   4   /* 图3：最终信号，强制左转 */
 #define CAR_ELEM_RING_INSIDE 5   /* 环内沿中线 */
 #define CAR_ELEM_RING_EXIT   6   /* 出环回直道 */
 #define CAR_ELEM_RING_PASS   7   /* 第一次完整信号是出口：只经过不进入 */

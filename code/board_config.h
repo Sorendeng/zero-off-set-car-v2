@@ -8,11 +8,10 @@
 // 首次上电请架空车轮确认电机/舵机/编码器方向；若要纯屏幕自检，把 CAR_SCREEN_TEST 改回 1。
 #define CAR_SCREEN_TEST        0
 #define CAR_DRIVE_ENABLE       1   // 总使能：0 禁止电机转动；1 才允许按启动键运行
-#define CAR_ROUNDABOUT_ENABLE  0   // 环岛识别/状态机总开关：0=完全禁用环岛代码，1=启用
 #define CAR_MOTOR1_FORWARD     0   // 电机1前进时方向引脚的电平，需实车确认
 #define CAR_MOTOR2_FORWARD     1   // 电机2前进电平；镜像安装可能与电机1相反
 #define CAR_SERVO_CENTER_US    1520 // 舵机回中脉宽，单位微秒；S-U400标称中位，机械回中仍需校准
-#define CAR_SERVO_LIMIT_US     170  // 原200us的85%（最大转角缩至85%），限制转向幅度
+#define CAR_SERVO_LIMIT_US     200  // 相对中位最多偏移200微秒，限制转向幅度
 #define CAR_SERVO_SIGN         -1    // 纠偏方向：若转向反了，在1与-1之间切换
 // Futaba S-U400：规格标称脉宽920/1520/2120us，支持周期3～30ms。
 // 保留50Hz(20ms)，不使用S.BUS。机械连杆限位由CENTER/LIMIT进一步收窄。
@@ -29,13 +28,10 @@
 #define CAR_CONTROL_MS        10
 #define CAR_ENCODER1_SIGN     1
 #define CAR_ENCODER2_SIGN     1
-#define CAR_TARGET_COUNTS     175
-#define CAR_TURN_COUNTS       135
-#define CAR_SHARP_COUNTS      110
-#define CAR_ROUNDABOUT_COUNTS 125 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
-#define CAR_START_FORCE_SPEED_COUNTS 65 // 启动后强制速度目标（编码器计数/10ms）
-#define CAR_START_FORCE_SPEED_MS 10000U // 原「启动后10s强制速度」窗口参数
-#define CAR_START_FORCE_SPEED_ENABLE 0 // 启动后强制速度覆盖：0=关闭，所有时候按正常速度选择
+#define CAR_TARGET_COUNTS     110
+#define CAR_TURN_COUNTS       80
+#define CAR_SHARP_COUNTS      70
+#define CAR_ROUNDABOUT_COUNTS 60 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f
