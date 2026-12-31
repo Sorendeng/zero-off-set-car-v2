@@ -8,7 +8,7 @@
 // 首次上电请架空车轮确认电机/舵机/编码器方向；若要纯屏幕自检，把 CAR_SCREEN_TEST 改回 1。
 #define CAR_SCREEN_TEST        0
 #define CAR_DRIVE_ENABLE       1   // 总使能：0 禁止电机转动；1 才允许按启动键运行
-#define CAR_ROUNDABOUT_ENABLE  1   // 环岛识别/状态机总开关：1=启用新右环岛状态机
+#define CAR_ROUNDABOUT_ENABLE  0   // 环岛识别/状态机总开关：0=完全禁用环岛代码，1=启用
 #define CAR_MOTOR1_FORWARD     0   // 电机1前进时方向引脚的电平，需实车确认
 #define CAR_MOTOR2_FORWARD     1   // 电机2前进电平；镜像安装可能与电机1相反
 #define CAR_SERVO_CENTER_US    1520 // 舵机回中脉宽，单位微秒；S-U400标称中位，机械回中仍需校准
@@ -32,13 +32,10 @@
 #define CAR_TARGET_COUNTS     175
 #define CAR_TURN_COUNTS       135
 #define CAR_SHARP_COUNTS      110
-#define CAR_ROUNDABOUT_COUNTS 80 // 环岛内目标速度: 编码器计数/10ms（新状态机）
+#define CAR_ROUNDABOUT_COUNTS 125 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
 #define CAR_START_FORCE_SPEED_COUNTS 65 // 启动后强制速度目标（编码器计数/10ms）
 #define CAR_START_FORCE_SPEED_MS 10000U // 原「启动后10s强制速度」窗口参数
 #define CAR_START_FORCE_SPEED_ENABLE 0 // 启动后强制速度覆盖：0=关闭，所有时候按正常速度选择
-#define CAR_START_SPEED_LIMIT_ENABLE 1 // 启动后0~5s速度上限开关
-#define CAR_START_SPEED_LIMIT_COUNTS 100 // 启动后5s内最高目标速度（min，不是抬速）
-#define CAR_START_SPEED_LIMIT_MS 5000U // 启动后0~5s速度上限窗口
 #define CAR_SPEED_KP          8.0f
 #define CAR_SPEED_KI          1.0f
 #define CAR_SPEED_KD          0.0f

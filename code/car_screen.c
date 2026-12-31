@@ -107,8 +107,7 @@ void car_screen_status(const car_state_t *state)
             snprintf(text,sizeof(text),"          Z:%ld",(long)state->gyro_mdps[2]); screen_text(0,156,text,40);
             snprintf(text,sizeof(text),"READS:%lu",(unsigned long)state->imu_samples); screen_text(0,180,text,40);
         }
-        snprintf(text,sizeof(text),"YAW:%ld mdeg RDY:%u",(long)state->imu_yaw_mdeg,(unsigned)state->imu_yaw_ready);
-        screen_text(0,200,text,40);
+        screen_text(0,200,"Raw sensor axes; no heading fusion",40);
         screen_text(0,220,"20.6 START 20.7 STOP 11.2< 11.3>",40);
         return;
     }

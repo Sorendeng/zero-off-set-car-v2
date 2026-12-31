@@ -4,15 +4,16 @@
 
 #define CAR_CAMERA_THRESHOLD 205
 
-/* 对外显示用的元素类型（与 car_camera.c 内部状态机对应）
- * 新右侧环岛：R-WHITE(白夹角已确认) → R-TURN(黑尖角触发右转) → R-INSIDE → R-EXIT
- */
-#define CAR_ELEM_NONE        0
-#define CAR_ELEM_CROSS       1
-#define CAR_ELEM_RING_WHITE  2   /* 右侧白色夹角：环岛识别第一信号（布防） */
-#define CAR_ELEM_RING_TURN   3   /* 右侧黑色尖角：入环转向信号，强制右转 */
-#define CAR_ELEM_RING_INSIDE 4   /* 环内：陀螺仪累计转角为主 */
-#define CAR_ELEM_RING_EXIT   5   /* 出环：右边界补线回直道 */
+/* 对外显示用的元素类型（与 car_camera.c 内部状态机对应） */
+#define CAR_ELEM_NONE       0
+#define CAR_ELEM_CROSS      1
+/* 右侧环岛 6 个阶段 + 空闲；按图1→图2→图3顺序推进。 */
+#define CAR_ELEM_RING_SEEN   2   /* 图1：右上闭环 */
+#define CAR_ELEM_RING_FORK   3   /* 图2：右侧独立分岔 */
+#define CAR_ELEM_RING_TURN   4   /* 图3：最终信号，强制右转 */
+#define CAR_ELEM_RING_INSIDE 5   /* 环内沿中线 */
+#define CAR_ELEM_RING_EXIT   6   /* 出环回直道 */
+#define CAR_ELEM_RING_PASS   7   /* 第一次完整信号是出口：只经过不进入 */
 void car_camera_init(car_state_t *state);
 void car_camera_poll(car_state_t *state);
 // 返回滤波补线后的二值快照；初始化成功不等于已经收到图像，需检查camera_frames。
