@@ -29,10 +29,10 @@
 #define CAR_CONTROL_MS        10
 #define CAR_ENCODER1_SIGN     1
 #define CAR_ENCODER2_SIGN     1
-#define CAR_TARGET_COUNTS     145
-#define CAR_TURN_COUNTS       115
-#define CAR_SHARP_COUNTS      105
-#define CAR_ROUNDABOUT_COUNTS 95 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
+#define CAR_TARGET_COUNTS     150
+#define CAR_TURN_COUNTS       120
+#define CAR_SHARP_COUNTS      110
+#define CAR_ROUNDABOUT_COUNTS 100 // 环岛内目标速度: 编码器计数/10ms，仅 ENTER/INSIDE/EXIT 生效
 #define CAR_START_FORCE_SPEED_COUNTS 65 // 启动后强制速度目标（编码器计数/10ms）
 #define CAR_START_FORCE_SPEED_MS 10000U // 原「启动后10s强制速度」窗口参数
 #define CAR_START_FORCE_SPEED_ENABLE 0 // 启动后强制速度覆盖：0=关闭，所有时候按正常速度选择
