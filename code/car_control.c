@@ -12,24 +12,30 @@ static uint16 stall_ticks;
 static uint16 start_ticks;
 static car_pid_t pid1, pid2;
 static volatile uint8 turning, sharp, roundabout;
-#if CAR_START_FORCE_SPEED_ENABLE
 static uint32 run_start_tick;
-#endif
 static int speed_target(void)
 {
+    int target;
 #if CAR_START_FORCE_SPEED_ENABLE
-    /* 启动后0~10s强制目标；CAR_START_FORCE_SPEED_ENABLE=0 时整段覆盖被编译掉。 */
+    /* 旧的强制目标窗口（当前关闭）。 */
     if (run && (uint32)(ticks - run_start_tick) < CAR_START_FORCE_SPEED_MS / CAR_CONTROL_MS)
         return CAR_START_FORCE_SPEED_COUNTS;
 #endif
-    if (roundabout) return CAR_ROUNDABOUT_COUNTS;
-    if (sharp) return CAR_SHARP_COUNTS;
-    return turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
+    if (roundabout) target = CAR_ROUNDABOUT_COUNTS;
+    else if (sharp) target = CAR_SHARP_COUNTS;
+    else target = turning ? CAR_TURN_COUNTS : CAR_TARGET_COUNTS;
+#if CAR_START_SPEED_LIMIT_ENABLE
+    /* 启动后0~5s限速：只对高于100的目标封顶；环岛80等低目标保持原值。 */
+    if (run && (uint32)(ticks - run_start_tick) < CAR_START_SPEED_LIMIT_MS / CAR_CONTROL_MS &&
+        target > CAR_START_SPEED_LIMIT_COUNTS)
+        target = CAR_START_SPEED_LIMIT_COUNTS;
+#endif
+    return target;
 }
 static uint16 duty1, duty2;
 static void stop_drive(uint8 why)
 {
-    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0; roundabout=0;
+    run=0; reason=why; duty1=duty2=0; stall_ticks=0; start_ticks=0; roundabout=0; run_start_tick=0;
     car_pid_reset(&pid1); car_pid_reset(&pid2);
 }
 unsigned int car_control_time(void) { return ticks; }
@@ -86,11 +92,7 @@ void car_control_tick(void)
         if(!CAR_DRIVE_ENABLE) stop_drive(CAR_DISABLED);
         else if(!valid) stop_drive(CAR_NO_TRACK);
         else if((uint32)(ticks-frame_tick)>=(CAR_FRAME_TIMEOUT_MS/CAR_CONTROL_MS)) stop_drive(CAR_NO_FRAME);
-        else { run=1; reason=CAR_RUN; start_ticks=0;
-#if CAR_START_FORCE_SPEED_ENABLE
-            run_start_tick=ticks;
-#endif
-        }
+        else { run=1; reason=CAR_RUN; start_ticks=0; run_start_tick=ticks; }
     }
     if(run)
     {
