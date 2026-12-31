@@ -8,8 +8,6 @@ typedef struct
     uint32 imu_samples;
     int16 acc_raw[3], gyro_raw[3];
     int32 acc_mg[3], gyro_mdps[3]; // 毫g、毫度/秒，保留传感器原生坐标轴
-    int32 imu_yaw_mdeg; // 启动后累计总转角绝对值，毫度（三轴角速度矢量模，已扣零偏）
-    uint8 imu_yaw_ready; // 静止零偏校准完成
     uint8 page; // 0摄像头，1测速，2参数，3IMU
     uint8 stop_reason;
     uint16 duty1, duty2;
